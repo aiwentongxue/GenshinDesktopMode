@@ -36,6 +36,12 @@ int main() {
     button.event(true,true,p);assert(button.frame(true).down);
     assert(button.frame(false).down && !button.frame(false).down);
     button.event(false,true,q);assert(!button.frame(true).down);
+    for(unsigned frame=0;frame<1200;++frame) assert(!button.frame(frame%2==0).down);
+    button.event(true,true,p); // a lost trackpad up without a sampled physical hold
+    for(unsigned frame=0;frame<4;++frame) assert(button.frame(false).down);
+    assert(!button.frame(false).down);
+    button.event(false,true,q);
+    assert(!button.frame(false).down);
 
     DesktopTouchStreamOwnership streams;
     int a,b;

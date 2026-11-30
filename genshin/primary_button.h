@@ -30,10 +30,14 @@ public:
     }
 
     Frame frame(bool physicalDown=false) {
-        // Repair a lost release only for an observed physical hold. The
-        // physical snapshot can end that press, but can never start one.
-        if(received && physicalDown) {sawPhysicalHold=true;missingUpFrames=0;}
-        else if(received && sawPhysicalHold && ++missingUpFrames>=2) event(false,true,{});
+        // Only a real AppKit down can begin a press. A snapshot can end a
+        // missing release, including a short tap never visible to the poller.
+        if(received && physicalDown) {
+            sawPhysicalHold=true;
+            missingUpFrames=0;
+        } else if(received && delivered && ++missingUpFrames >= (sawPhysicalHold ? 2u : 4u)) {
+            event(false,true,{});
+        }
         if (neutral) { neutral=false; return {}; }
         if (!count) return {delivered,{}};
         Frame edge=queue[first];

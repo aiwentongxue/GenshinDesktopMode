@@ -119,7 +119,9 @@ static void BeforeInputSwitch(int mode) {
         // Drop ownership of old presses and motion, keeping the authoritative
         // hardware key-up source (including the accepted A-key repair).
         desktopEscapeGuard.reset();desktopNoticeEscapeOwned=false;
-        desktopNativePressInContent=false;tabCursorRequested=false;
+        desktopNativePressInContent=false;
+        desktopHousingMouseSequence=false;
+        tabCursorRequested=false;
         ReleasePointerCapture();ReleaseFreePointerTracking();
         desktopDragSequence.reset();desktopMotionSequence.reset();desktopTouchHistory.reset();
         CGPoint point=DesktopMouseLocation();desktopMotion.reset({point.x,point.y});

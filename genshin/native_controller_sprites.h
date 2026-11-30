@@ -26,15 +26,20 @@ static bool ASCII(void *value,char *out,size_t capacity) {
 static void *Text(const char *value) {
     return EngineFunction<void *(*)(const char *)>(0x10e9bb794)(value);
 }
+static bool MatchesName(void *sprite, const char *expected) {
+    char name[64];
+    return sprite && ASCII(Property(sprite,"get_name"),name,sizeof(name)) && !strcmp(name,expected);
+}
 static void *Load(void *loader,void *key,void *category,void *method) {
     char c[48],k[64];
-    if(loader&&*(void **)loader==loaderClass&&ASCII(category,c,sizeof(c))&&
+    if(NSThread.isMainThread&&loader&&*(void **)loader==loaderClass&&ASCII(category,c,sizeof(c))&&
        !strcmp(c,DesktopControllerSprites::category)&&ASCII(key,k,sizeof(k))){
         const char *replacement=DesktopControllerSprites::Replacement(k,DesktopControllerIdentity::skin.load());
         if(replacement){
             void *name=Text(replacement);
             void *sprite=name?originalLoad(loader,name,category,method):nullptr;
-            if(sprite)return sprite;
+            // The game may return its temporary-item sprite for a missing key.
+            if(MatchesName(sprite,replacement))return sprite;
             if(missing.fetch_add(1)<5)Log(@"controller_sprite missing=%s fallback=%s",replacement,k);
         }
     }
@@ -74,7 +79,8 @@ static void *SpriteFor(void *sprite,void *loader,void *category,Skin skin) {
     void *key=Text(replacement),*args[]={key,category};
     // The installed loader is safe here: replacement is already the chosen
     // skin, so the wrapper does not remap it a second time.
-    return key?Call(loaderInfo,loader,args):nullptr;
+    void *result=key?Call(loaderInfo,loader,args):nullptr;
+    return MatchesName(result,replacement)?result:nullptr;
 }
 static bool RefreshImages(void *game) {
     if(!NSThread.isMainThread)return false;

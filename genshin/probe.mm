@@ -46,6 +46,7 @@ static void Log(NSString *format, ...) {
 #include "control_device.h"
 #include "title_quit.h"
 #include "desktop_ui_geometry.h"
+#include "native_housing_editor.h"
 
 #define GDM_NATIVE_PRODUCT 1
 #define GDM_NATIVE_SETTINGS 1
@@ -323,7 +324,7 @@ __attribute__((constructor)) static void InitializeProbe(void) {
                    usingBlock:^(NSNotification *) { NativeBridge::Deactivate();desktopEscapeGuard.reset(); }];
         [nc addObserverForName:@"NSApplicationWillResignActiveNotification" object:nil queue:NSOperationQueue.mainQueue
                    usingBlock:^(NSNotification *) { NativeBridge::Deactivate();desktopEscapeGuard.reset(); }];
-        dispatch_async(dispatch_get_main_queue(), ^{InstallSystemMouseMotion();InstallDeferredDesktopDevices();InstallNativeProductBackend([](bool value){if(value)PSAudio::RefreshOutputState();else ControllerHaptics::Stop();});ControllerHaptics::Install();NativeControllerSprites::Install();NativeChatFocus::Install();InteractionWheel::Install();DesktopControlHotSwap::Install();});
+        dispatch_async(dispatch_get_main_queue(), ^{InstallSystemMouseMotion();InstallDeferredDesktopDevices();InstallNativeProductBackend([](bool value){if(value)PSAudio::RefreshOutputState();else ControllerHaptics::Stop();});ControllerHaptics::Install();NativeControllerSprites::Install();NativeHousingEditor::Install();NativeChatFocus::Install();InteractionWheel::Install();DesktopControlHotSwap::Install();});
         [nc addObserverForName:GCKeyboardDidDisconnectNotification object:nil queue:NSOperationQueue.mainQueue
                    usingBlock:^(NSNotification *) { NativeBridge::ReleaseKeys();Log(@"keyboard_disconnected released_all=1"); }];
         [nc addObserverForName:GCMouseDidDisconnectNotification object:nil queue:NSOperationQueue.mainQueue

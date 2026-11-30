@@ -4,6 +4,18 @@
 
 Genshin Desktop Mode is a keyboard, mouse, and controller compatibility plugin for the iOS version of Genshin Impact running through PlayCover on Apple Silicon Macs.
 
+## R46-iven.3
+
+- DualSense 有线使用白色 PlayStation 键标，蓝牙使用黑底彩色键标。肩键和扳机显示 L1、R1、L2、R2。
+- 修复尘歌壶布置模式的鼠标选择和镜头拖动，恢复镜头平移的 W、A、S、D 提示。
+- 左键漏收松开时会自动结束，切换窗口或输入设备时清除旧的按住状态。
+
+- DualSense prompts use white PlayStation glyphs over USB and colored glyphs on dark backgrounds over Bluetooth, including L1, R1, L2 and R2.
+- Restores mouse selection, camera dragging and the W/A/S/D camera movement labels in the Serenitea Pot editor.
+- A missed left-button release ends the press automatically. Focus loss and input-device changes clear held presses.
+
+[下载本分支的 R46-iven.3 Basic 版](https://github.com/aiwentongxue/GenshinDesktopMode/releases/tag/R46-iven.3)
+
 ## R46-iven.2
 
 修复标题页自由光标移动后点击仍停留在旧位置的问题。鼠标按下和松开各自使用 AppKit 记录的位置，打开原生菜单、弹窗或账号页时仍由系统处理点击。
