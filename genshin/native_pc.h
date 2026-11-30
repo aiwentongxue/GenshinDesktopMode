@@ -120,7 +120,7 @@ static void BeforeInputSwitch(int mode) {
         // hardware key-up source (including the accepted A-key repair).
         desktopEscapeGuard.reset();desktopNoticeEscapeOwned=false;
         desktopNativePressInContent=false;
-        desktopHousingMouseSequence=false;
+        desktopNativeGestureSequence=false;
         tabCursorRequested=false;
         ReleasePointerCapture();ReleaseFreePointerTracking();
         desktopDragSequence.reset();desktopMotionSequence.reset();desktopTouchHistory.reset();

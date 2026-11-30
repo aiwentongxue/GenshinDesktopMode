@@ -56,15 +56,19 @@ static void (*originalCursorSet)(id,SEL);
 static void (*originalWindowSendEvent)(id,SEL,id);
 static void (*originalApplicationSendEvent)(id,SEL,id);
 static bool desktopNativePressInContent;
-static bool desktopHousingMouseSequence;
+static bool desktopNativeGestureSequence;
 static bool desktopControllerHandoffPress;
 namespace NativeHousingEditor { static void *ActivePage(); }
 
-static bool ShouldForwardHousingPointer() {
+namespace NativeMaterialSelection {
+    static bool BeginsSlide(const DesktopPrimaryButton::Point &point);
+}
+
+static bool ShouldForwardNativeGesture(const DesktopPrimaryButton::Point &point) {
     return desktopNativePressInContent && NativeBridge::nativeDesktopMouseUI.load() &&
         !pointerCaptureSuspended && !nativePointerCaptured && NativeBridge::IsForeground() &&
         !NativeBridge::nativeOverlayActive.load() && !NativeBridge::controllerInputActive.load() &&
-        WantsVisibleCursor() && NativeHousingEditor::ActivePage();
+        WantsVisibleCursor() && (NativeHousingEditor::ActivePage() || NativeMaterialSelection::BeginsSlide(point));
 }
 static DesktopMouseEventSequence desktopButtonSequence;
 static DesktopMouseEventSequence desktopDragSequence;
@@ -398,7 +402,7 @@ static void SetMacPointerHost(id window) {
     gameHostWindow = window;
     waitForContent = true;
     desktopNativePressInContent = false;
-    desktopHousingMouseSequence = false;
+    desktopNativeGestureSequence = false;
     desktopControllerHandoffPress = false;
     tabCursorRequested = false;
     desktopEscapeGuard.reset();
@@ -575,7 +579,7 @@ static void ObservePrimaryEvent(id window,id event,NSUInteger type) {
     bool down=type==1;
     if (NativeAccountInput::Refresh(down)) {
         desktopNativePressInContent=false;
-        desktopHousingMouseSequence=false;
+        desktopNativeGestureSequence=false;
         desktopControllerHandoffPress=false;
         return;
     }
@@ -599,7 +603,7 @@ static void ObservePrimaryEvent(id window,id event,NSUInteger type) {
     if(down) {
         desktopMapFrame.cancel();
         desktopNativePressInContent=eligible;
-        desktopHousingMouseSequence=ShouldForwardHousingPointer();
+        desktopNativeGestureSequence=ShouldForwardNativeGesture(point);
         desktopControllerHandoffPress=eligible && NativeBridge::controllerInputActive.load();
     } else if(game && point.valid && desktopNativePressInContent) {
         desktopMapFrame.cancel();
@@ -644,13 +648,13 @@ static void DispatchDesktopWindowEvent(id window,SEL selector,id event) {
         // Absolute position/button state already drives the native Unity UI
         // and camera. Catalyst's mouseDragged translation spins a nested run
         // loop per packet. Keep window chrome/web views on their OS path.
-        // Housing consumes the native Catalyst gesture from press to release.
-        if(type==6&&desktopNativePressInContent&&!desktopHousingMouseSequence&&NativeBridge::nativePointerGestures.load()&&
+        // Housing and slide-selection views consume the original Catalyst gesture.
+        if(type==6&&desktopNativePressInContent&&!desktopNativeGestureSequence&&NativeBridge::nativePointerGestures.load()&&
            NativeBridge::nativeDesktopMouseUI.load()) return;
     }
     if(type==2) {
         desktopNativePressInContent=false;
-        desktopHousingMouseSequence=false;
+        desktopNativeGestureSequence=false;
         desktopControllerHandoffPress=false;
         desktopMapFrame.cancel();
     }
@@ -662,7 +666,7 @@ static bool DispatchOwnedMapMotion(id event,NSUInteger type) {
     // instead of repeating scene/window queries and device detection at the
     // mouse's report rate. Down/up, hover, web, chrome and mode changes retain
     // the original route. No synthetic event or touch is produced.
-    if(type!=6 || desktopHousingMouseSequence || !NativeBridge::mapDragActive.load() || NativeBridge::nativeOverlayActive.load() ||
+    if(type!=6 || desktopNativeGestureSequence || !NativeBridge::mapDragActive.load() || NativeBridge::nativeOverlayActive.load() ||
        pointerCaptureSuspended || !desktopNativePressInContent ||
        !NativeBridge::nativePointerGestures.load() || !NativeBridge::nativeDesktopMouseUI.load() ||
        ControllerOwnsGamePointer() || nativePointerCaptured || !WantsVisibleCursor() ||
@@ -692,7 +696,7 @@ static void DispatchDesktopApplicationEvent(id application,SEL selector,id event
     if (!GameOwnsMacEvent(target)) {
         if (type==2 && desktopNativePressInContent) {
             desktopNativePressInContent=false;
-            desktopHousingMouseSequence=false;
+            desktopNativeGestureSequence=false;
             desktopControllerHandoffPress=false;
             NativeBridge::CancelDesktopPointer();
         }
@@ -730,7 +734,7 @@ static void DispatchDesktopApplicationEvent(id application,SEL selector,id event
     originalApplicationSendEvent(application,selector,event);
     if(type==2) {
         desktopNativePressInContent=false;
-        desktopHousingMouseSequence=false;
+        desktopNativeGestureSequence=false;
         desktopControllerHandoffPress=false;
     }
 }
@@ -975,7 +979,7 @@ static void UpdateNativeOverlayState(void) {
         if(PrepareDesktopWebStyle(web,appearing)) Log(@"native_web_style scheduled text_selection=0 class=%@",NSStringFromClass([web class]));
     bool visible=webs.count>0,before=NativeBridge::nativeOverlayActive.exchange(visible);
     if(visible!=before) {
-        desktopHousingMouseSequence=false;
+        desktopNativeGestureSequence=false;
         desktopControllerHandoffPress=false;
         NativeBridge::CancelDesktopPointer();
     }
@@ -1025,9 +1029,9 @@ static void DeliverUnityMouseTouch(UIView *view,SEL selector,NSSet<UITouch *> *t
     const bool game=began && !accountTouch && !NativeBridge::nativeOverlayActive.load() &&
         !pointerCaptureSuspended && NativeBridge::IsForeground();
     const bool desktop=NativeBridge::nativeDesktopMouseUI.load();
-    bool claim=game && !desktopHousingMouseSequence && desktop &&
+    bool claim=game && !desktopNativeGestureSequence && desktop &&
         (NativeBridge::nativePointerGestures.load() || nativePointerCaptured);
-    if(game && !desktopHousingMouseSequence && !claim && NativeBridge::mapTouchOwnership)
+    if(game && !desktopNativeGestureSequence && !claim && NativeBridge::mapTouchOwnership)
         claim=NativeBridge::mapTouchOwnership(true);
 
     NSMutableSet<UITouch *> *remaining=nil;

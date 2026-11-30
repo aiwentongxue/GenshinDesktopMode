@@ -4,6 +4,14 @@
 
 Genshin Desktop Mode is a keyboard, mouse, and controller compatibility plugin for the iOS version of Genshin Impact running through PlayCover on Apple Silicon Macs.
 
+## R46-iven.4
+
+修复圣遗物合成、武器强化和圣遗物强化的素材多选。用鼠标左键按住一件素材，再拖过其他素材，可连续选中。
+
+Restores hold-and-drag selection in the Mystic Offering, Weapon Enhancement, and Artifact Enhancement material lists.
+
+[下载本分支的 R46-iven.4 Basic 版](https://github.com/aiwentongxue/GenshinDesktopMode/releases/tag/R46-iven.4)
+
 ## R46-iven.3
 
 - DualSense 有线使用白色 PlayStation 键标，蓝牙使用黑底彩色键标。肩键和扳机显示 L1、R1、L2、R2。
