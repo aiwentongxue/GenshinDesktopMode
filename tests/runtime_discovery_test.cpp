@@ -77,6 +77,12 @@ static void Check(const char *path,GenshinRuntimeLayout layout) {
         uintptr_t target=BranchTarget(originalLayout+offset,Word(selector+offset),true);
         f.write(movedLayout+offset,Branch(movedLayout+offset,target,true));
     }
+    if(GenshinUses73Layout(layout)) {
+        const uint32_t adrp=Word(selector+80);
+        assert((adrp&0x9f000000u)==0x90000000u);
+        // The fixture moves by 64 pages, so immhi decreases by 16.
+        f.write(movedLayout+80,adrp-(16u<<5));
+    }
     const uint8_t *getter=f.read(originalGetter,8,false);
     uintptr_t worker=BranchTarget(originalGetter+4,Word(getter+4),false);
     f.blocks.push_back({movedGetter,{getter,getter+8},false});
@@ -84,9 +90,9 @@ static void Check(const char *path,GenshinRuntimeLayout layout) {
     f.write(body+28,Branch(body+28,movedGetter,true));
     f.write(originalLayout+36,0);f.write(originalGetter,0);
     f.rejected("other native readers retain old getter calls");
-    const auto *patterns=layout==GenshinRuntimeLayout::ModernInput?GenshinModernRuntimePatterns:GenshinGlobalModernRuntimePatterns;
-    size_t count=layout==GenshinRuntimeLayout::ModernInput?sizeof(GenshinModernRuntimePatterns)/sizeof(*patterns):
-        sizeof(GenshinGlobalModernRuntimePatterns)/sizeof(*patterns);
+    const auto *p=GenshinProfileForLayout(layout);assert(p);
+    const auto *patterns=p->patterns;
+    size_t count=p->count;
     unsigned callers=0;
     for(size_t i=0;i<count;++i)for(size_t j=0;j<sizeof(patterns[i].code);j+=4) {
         uint32_t before=Word(patterns[i].code+j);bool link=(before&0xfc000000u)==0x94000000u;
@@ -104,6 +110,7 @@ static void Check(const char *path,GenshinRuntimeLayout layout) {
     std::cout<<"relocated entries accepted and actually returned; old exact-address selector rejected\n";
     change(movedGetter+4,Branch(movedGetter+4,worker+4,false),"relocated getter reaches wrong worker");
     change(movedLayout+32,Word(selector+32),"relocated selector retains stale BL immediate");
+    if(GenshinUses73Layout(layout))change(movedLayout+80,Word(selector+80),"stale UI class page");
 
     std::vector<CodeSpan> spans;
     auto *header=(mach_header_64 *)f.image.bytes.data();
@@ -118,7 +125,11 @@ static void Check(const char *path,GenshinRuntimeLayout layout) {
     std::cout<<"malformed Mach-O, branch bounds and non-branch rejection passed\n";
 }
 int main(int argc,char **argv) {
-    assert(argc==3);
+    assert(argc==3||argc==5);
     Check(argv[1],GenshinRuntimeLayout::ModernInput);
     Check(argv[2],GenshinRuntimeLayout::GlobalModernInput);
+    if(argc==5){
+        Check(argv[3],GenshinRuntimeLayout::Mainland73);
+        Check(argv[4],GenshinRuntimeLayout::Global73);
+    }
 }

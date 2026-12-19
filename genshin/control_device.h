@@ -60,8 +60,19 @@ static void *MethodAt(void *cls,uintptr_t expected,const char *result,
 static int CurrentMode(void) {
     char *owner=VerifiedInputOwner();return owner?*(int *)(owner+GenshinOffsets().ownerInputMode):-1;
 }
+static const char *SettingsClassName() { return Is73Runtime() ? "JFPGPCKCLNB" : "ABOBEFKCDJB"; }
+static void LoadLayout() {
+    using namespace ControlDeviceProfile;
+    if (Is73Runtime()) {
+        rowOffset=IsGlobalModernRuntime()?GlobalRow73:CNRow73;
+        optionsOffset=IsGlobalModernRuntime()?GlobalOptions73:CNOptions73;
+    } else {
+        rowOffset=IsGlobalModernRuntime()?GlobalRow:CNRow;
+        optionsOffset=IsGlobalModernRuntime()?GlobalOptions:CNOptions;
+    }
+}
 static bool ContextLayout(void *cls) {
-    return cls&&!strcmp(className(cls),"ABOBEFKCDJB")&&
+    return cls&&!strcmp(className(cls),SettingsClassName())&&
         HasManagedField(cls,nullptr,rowOffset,"MonoDropdownSetting")&&
         HasManagedField(cls,nullptr,optionsOffset,"List`1");
 }
@@ -186,7 +197,7 @@ static void *CurrentContext(void) {
     void *type=TeleportCursorBridge::TypeObject("Assembly-CSharp.dll","MoleMole","MonoSettingPage");
     void *get=TeleportCursorBridge::OneTypeArgument(*(void **)object,"GetComponent");
     void *componentArgs[]={type};void *page=type&&get?Call(get,object,componentArgs):nullptr;
-    if(!page||!HasManagedField(*(void **)page,"CPCIBFHDIBB",24,"AEHEPABFEBB"))return nullptr;
+    if(!page||!HasManagedField(*(void **)page,Is73Runtime()?"PBCDOIOCLDC":"CPCIBFHDIBB",24,UIProxyClassName()))return nullptr;
     void *context=*(void **)((char *)page+24);
     return context&&ContextLayout(*(void **)context)?context:nullptr;
 }
@@ -201,7 +212,7 @@ static void *ActionContext(void *action,void *dropdown) {
             void *row=*(void **)((char *)target+rowOffset);
             return row&&Property(row,"get_dropdown")==dropdown?target:nullptr;
         }
-        // The real native callback is wrapped once in MEJFAENGGIJ. Its only
+        // The real native callback is wrapped once in a listener object. Its only
         // managed field is the original UnityAction<int>, at object offset16.
         action=PointerField(target,nullptr,16,"UnityAction`1");
     }
@@ -252,15 +263,14 @@ static bool TryInstall(void *hint) {
     if(installed||installRefused)return installed;
     bool global=IsGlobalModernRuntime();
     if(!IsModernRuntime())return false;
-    rowOffset=global?ControlDeviceProfile::GlobalRow:ControlDeviceProfile::CNRow;
-    optionsOffset=global?ControlDeviceProfile::GlobalOptions:ControlDeviceProfile::CNOptions;
-    void *current=hint,*cls=hint&&ContextLayout(*(void **)hint)?*(void **)hint:findClass("Assembly-CSharp.dll","MoleMole","ABOBEFKCDJB");
-    if(!cls)cls=findClass("Assembly-CSharp.dll","","ABOBEFKCDJB");
+    LoadLayout();
+    void *current=hint,*cls=hint&&ContextLayout(*(void **)hint)?*(void **)hint:findClass("Assembly-CSharp.dll","MoleMole",SettingsClassName());
+    if(!cls)cls=findClass("Assembly-CSharp.dll","",SettingsClassName());
     if(!cls){current=CurrentContext();if(current)cls=*(void **)current;}
     if(!cls)return false;
     if(!ContextLayout(cls)){Log(@"control_device refused_context_layout=1");installRefused=true;return false;}
     void *targets[4]={};
-    for(unsigned i=0;i<4;++i){auto &e=ControlDeviceProfile::entries[i];uintptr_t va=global?e.global:e.cn;
+    for(unsigned i=0;i<4;++i){const auto &e=Is73Runtime()?ControlDeviceProfile::entries73[i]:ControlDeviceProfile::entries[i];uintptr_t va=global?e.global:e.cn;
         targets[i]=(void *)RuntimeImageRange(va,96,false);
         if(!targets[i]||memcmp(targets[i],global?e.globalCode:e.cnCode,96)){
             Log(@"control_device refused_code role=%u",i);installRefused=true;return false;
@@ -291,8 +301,7 @@ static bool TryInstall(void *hint) {
 }
 static void Install(void) {
     if(!IsCompatibleRuntime()||!IsModernRuntime())return;
-    rowOffset=IsGlobalModernRuntime()?ControlDeviceProfile::GlobalRow:ControlDeviceProfile::CNRow;
-    optionsOffset=IsGlobalModernRuntime()?ControlDeviceProfile::GlobalOptions:ControlDeviceProfile::CNOptions;
+    LoadLayout();
     InstallShow();
     if(TryInstall()||installRefused)return;
     [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer){

@@ -150,14 +150,15 @@ static void Tick(void) {
     // A visible map arms the fast loading check; other menus use a slower
     // map query. The loading transition retains the previous 50ms cadence.
     if(!NativeBridge::IsForeground() && !teleportCursorPolicy.hidden) return;
-    if(rawVisible && now>=nextMapScan) {map=MapOpen();nextMapScan=now+0.20;}
+    if(rawVisible && (NativeBridge::mapContextReader || now>=nextMapScan)) {map=MapOpen();nextMapScan=now+0.20;}
     if(!rawVisible && !teleportCursorPolicy.hidden) map=false;
     NativeBridge::mapPageVisible=map;
     bool armed=map || teleportCursorPolicy.hidden ||
         (teleportCursorPolicy.seenMap && now-teleportCursorPolicy.lastMapTime<=3.0);
-    // A captured map pan cannot activate Teleport. Scan for loading again on
-    // release; avoid scene-wide reflection during a sustained mouse drag.
-    bool loading=armed&&!NativeBridge::mapDragActive.load()?LoadingVisible():false;
+    // The direct map observer reports closure synchronously. Searching the
+    // entire scene every 50 ms on an open map also stalled inertial panning.
+    const bool leaving=!map || !NativeBridge::mapContextReader || teleportCursorPolicy.hidden;
+    bool loading=armed && leaving && !NativeBridge::mapDragActive && LoadingVisible();
     bool changed=teleportCursorPolicy.sample(map,loading,cursorVisible.load(),cursorShowRevision.load(),
         tabCursorRequested || NativeBridge::IsKeyHeld(9),now);
     static bool first=true,previousMap=false,previousLoading=false;

@@ -25,10 +25,14 @@ static uintptr_t BranchTarget(uintptr_t pc,uint32_t word,bool link) {
     if(delta<0)return pc>=(uintptr_t)(-delta)?pc-(uintptr_t)(-delta):0;
     return pc<=UINTPTR_MAX-(uintptr_t)delta?pc+(uintptr_t)delta:0;
 }
-static LayoutSearch FindLayout(const CodeSpan *spans,size_t count) {
-    static constexpr uint8_t signature[]={
+static LayoutSearch FindLayout(const CodeSpan *spans,size_t count,bool layout73=false) {
+    static constexpr uint8_t selector72[]={
         0xe8,0x03,0x00,0xaa,0x1f,0x2c,0x00,0x71,0x6d,0x01,0x00,0x54,
         0x1f,0x65,0x00,0x71,0xa0,0x00,0x00,0x54,0x1f,0x8d,0x00,0x71};
+    static constexpr uint8_t selector73[]={
+        0x1f,0x2c,0x00,0x71,0x0d,0x01,0x00,0x54,0x1f,0x64,0x00,0x71,
+        0x60,0x03,0x00,0x54,0x1f,0x88,0x00,0x71,0x20,0x03,0x00,0x54};
+    const auto &signature=layout73?selector73:selector72;
     LayoutSearch result;
     if(!spans || count>64)return result;
     for(size_t i=0;i<count;++i) {
@@ -60,6 +64,16 @@ static bool LayoutMatches(const GenshinRuntimePattern &expected,uintptr_t entry,
             // Verify both calls, including GetApplicationPlatform, exactly.
             uintptr_t target=BranchTarget(expected.address+i,before,true);
             if(!target || target!=BranchTarget(entry+i,after,true) || !read(target,4,false))return false;
+        } else if((before&0x9f000000u)==0x90000000u) {
+            // 7.3 also references its class table in the first 96 bytes.
+            // A moved ADRP must still name the same page and register.
+            auto page=[](uintptr_t pc,uint32_t insn) {
+                uint32_t imm=((insn>>29)&3u)|(((insn>>5)&0x7ffffu)<<2);
+                int64_t pages=int64_t(imm^0x100000u)-0x100000;
+                return (pc & ~uintptr_t(4095)) + pages*4096;
+            };
+            if((before&0x9f00001fu)!=(after&0x9f00001fu) ||
+               page(expected.address+i,before)!=page(entry+i,after))return false;
         } else if(before!=after)return false;
     }
     return true;
@@ -94,10 +108,10 @@ static uintptr_t FindInputGetter(GenshinRuntimeLayout layout,Reader read) {
 template<class Reader>
 static bool MatchesModern(GenshinRuntimeLayout layout,Reader read,const LayoutSearch &search,
                           uintptr_t &mismatch,Bindings &result) {
-    bool global=layout==GenshinRuntimeLayout::GlobalModernInput;
-    const auto *patterns=global?GenshinGlobalModernRuntimePatterns:GenshinModernRuntimePatterns;
-    size_t count=global?sizeof(GenshinGlobalModernRuntimePatterns)/sizeof(*patterns):
-                       sizeof(GenshinModernRuntimePatterns)/sizeof(*patterns);
+    const auto *profile=GenshinProfileForLayout(layout);
+    if(!profile)return false;
+    const auto *patterns=profile->patterns;
+    size_t count=profile->count;
     uintptr_t layoutAddress=ResolveGenshinAddress(layout,LayoutLogical);
     uintptr_t getterAddress=ResolveGenshinAddress(layout,InputGetterLogical);
     // Discovery only reads bounded code; no candidate is called before the
@@ -121,7 +135,7 @@ static bool MatchesModern(GenshinRuntimeLayout layout,Reader read,const LayoutSe
             } else if(before!=after){mismatch=p.address+offset;return false;}
         }
     }
-    uintptr_t statics=global?0x115d94488:0x115ba0c08;
+    uintptr_t statics=profile->resolve(0x115644a70);
     if(!read(statics,sizeof(void *),true)){mismatch=statics;return false;}
     const auto *expected=GenshinExpectedPattern(layout,LayoutLogical);
     if(search.matches!=1 || !expected || !LayoutMatches(*expected,search.entry,read)) {
@@ -132,9 +146,18 @@ static bool MatchesModern(GenshinRuntimeLayout layout,Reader read,const LayoutSe
 }
 template<class Reader>
 static Bindings Select(Reader read,const CodeSpan *spans,size_t count,uintptr_t &mismatch) {
-    Bindings result;auto search=FindLayout(spans,count);result.layoutMatches=search.matches;
-    if(MatchesModern(GenshinRuntimeLayout::ModernInput,read,search,mismatch,result) ||
-       MatchesModern(GenshinRuntimeLayout::GlobalModernInput,read,search,mismatch,result))return result;
+    Bindings result;
+    // Check an invariant before searching the full text section. A normal
+    // launch scans once regardless of the number of registered profiles.
+    for(const auto &p:GenshinModernProfiles) {
+        const auto *anchor=GenshinExpectedPattern(p.layout,GetKeyLogical);
+        if(!anchor)continue;
+        const auto *code=read(anchor->address,sizeof(anchor->code),false);
+        if(!code || memcmp(code,anchor->code,sizeof(anchor->code)))continue;
+        auto search=FindLayout(spans,count,GenshinUses73Layout(p.layout));
+        result.layoutMatches=search.matches;
+        if(MatchesModern(p.layout,read,search,mismatch,result))return result;
+    }
     // Older ABIs retain their complete exact fingerprints and address tables.
     if(MatchesGenshinRuntimeLayout(GenshinRuntimePatterns,
             sizeof(GenshinRuntimePatterns)/sizeof(*GenshinRuntimePatterns),read,mismatch))

@@ -5,7 +5,10 @@ static bool installed=false,refused=false,initialized=false;
 static std::atomic<bool> enabled{false};
 static void (*onEnabledChanged)(bool);
 static int lastLevel=-1,lastIntensity=-1;
-static const NativeSettingCode *Profile(){return IsGlobalModernRuntime()?NativeGlobalSettingCode:NativeCNSettingCode;}
+static const NativeSettingCode *Profile(){
+    if(Is73Runtime())return IsGlobalModernRuntime()?NativeGlobalSettingCode73:NativeCNSettingCode73;
+    return IsGlobalModernRuntime()?NativeGlobalSettingCode:NativeCNSettingCode;
+}
 static bool CodeMatches(){
     if(!IsModernRuntime())return false;
     for(unsigned i=0;i<5;++i){auto &p=Profile()[i];const void *code=RuntimeImageRange(p.address,32,false);if(!code||memcmp(code,p.bytes,32))return false;}
@@ -14,7 +17,18 @@ static bool CodeMatches(){
 static char *Globals(){auto p=EngineFunction<char **>(0x115644a70);return p?*p:nullptr;}
 static void *General(){
     char *g=Globals();if(!g)return nullptr;
-    void *owner=*(void **)(g+(IsGlobalModernRuntime()?0x8e40:0x8dd0));if(!owner)return nullptr;
+    const auto offset=Is73Runtime()?(IsGlobalModernRuntime()?0x90e0:0x91a0):(IsGlobalModernRuntime()?0x8e40:0x8dd0);
+    void *owner=*(void **)(g+offset);if(!owner)return nullptr;
+    if(Is73Runtime()){
+        static void *verifiedOwner;
+        auto cls=*(void **)owner;
+        if(!cls)return nullptr;
+        if(verifiedOwner!=cls){
+            if(strcmp(SceneUIProbe::className(cls),"PKAAHMACDGF")||
+               !ControlDevice::MethodAt(cls,(uintptr_t)F<void *>(Profile()[2].address),"GeneralLocalDataItem",{}))return nullptr;
+            verifiedOwner=cls;
+        }
+    }
     void *data=F<void *(*)(void *,void *)>(Profile()[2].address)(owner,nullptr);
     if(!data||strcmp(SceneUIProbe::className(*(void **)data),"GeneralLocalDataItem")||
        !HasManagedField(*(void **)data,"vibrationLevel",168,"Int32")||
@@ -24,8 +38,13 @@ static void *General(){
 }
 static bool ApplyStored(){
     char *g=Globals();void *data=General();if(!g||!data)return false;
-    char *owner=*(char **)(g+(IsGlobalModernRuntime()?0x8be0:0x8bd0));
-    void *audio=owner?*(void **)(owner+(IsGlobalModernRuntime()?0x40:0xd8)):nullptr;if(!audio)return false;
+    const auto offset=Is73Runtime()?(IsGlobalModernRuntime()?0x9ad0:0x9a90):(IsGlobalModernRuntime()?0x8be0:0x8bd0);
+    char *owner=*(char **)(g+offset);
+    if(!owner)return false;
+    size_t audioOffset=Is73Runtime()?ManagedInstanceFieldOffset(*(void **)owner,"<JHHLENABDMB>k__BackingField","JFNCHKCGLDH"):
+        (IsGlobalModernRuntime()?0x40:0xd8);
+    if(audioOffset<16||audioOffset>4096||audioOffset%sizeof(void *))return false;
+    void *audio=*(void **)(owner+audioOffset);if(!audio)return false;
     void *level=ControlDevice::MethodAt(*(void **)audio,(uintptr_t)F<void *>(Profile()[3].address),"Void",{});
     void *intensity=ControlDevice::MethodAt(*(void **)audio,(uintptr_t)F<void *>(Profile()[4].address),"Void",{});
     if(!level||!intensity)return false;

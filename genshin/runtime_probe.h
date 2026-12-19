@@ -1,5 +1,6 @@
 // Engine entry points and data layouts must match a verified code profile.
-// Region, CFBundle version, and signing/repacking UUID are not compatibility gates.
+// Check that the detected layout belongs to the running region. Version and
+// build labels cannot prove that the game has the expected field layout.
 #include "runtime_layouts.h"
 #include "runtime_discovery_image.h"
 static uintptr_t runtimeLayoutMismatch;
@@ -30,14 +31,21 @@ static const GenshinRuntimeDiscovery::Bindings &ActiveRuntimeBindings(void) {
         if(!header || header->sizeofcmds>1024*1024 || !GenshinRuntimeDiscovery::CodeSpans(
                 header,sizeof(*header)+header->sizeofcmds,RuntimeImageRange,spans))
             return GenshinRuntimeDiscovery::Bindings{};
-        return GenshinRuntimeDiscovery::Select(RuntimeImageRange,spans.data(),spans.size(),runtimeLayoutMismatch);
+        auto selected=GenshinRuntimeDiscovery::Select(RuntimeImageRange,spans.data(),spans.size(),runtimeLayoutMismatch);
+        const char *bundle=NSBundle.mainBundle.bundleIdentifier.UTF8String;
+        if(selected.layout!=GenshinRuntimeLayout::Unsupported &&
+           GenshinUsesGlobalLayout(selected.layout)==GenshinIdentity::Namespace(bundle,"com.miHoYo.Yuanshen"))
+            return GenshinRuntimeDiscovery::Bindings{};
+        return selected;
     }();
     return bindings;
 }
 static GenshinRuntimeLayout ActiveRuntimeLayout(void) {return ActiveRuntimeBindings().layout;}
 static bool IsCompatibleRuntime(void) {return ActiveRuntimeLayout()!=GenshinRuntimeLayout::Unsupported;}
-static bool IsGlobalModernRuntime(void) {return ActiveRuntimeLayout()==GenshinRuntimeLayout::GlobalModernInput;}
-static bool IsGlobalRuntime(void) {return ActiveRuntimeLayout()==GenshinRuntimeLayout::GlobalInput||IsGlobalModernRuntime();}
+static bool Is73Runtime(void) {return GenshinUses73Layout(ActiveRuntimeLayout());}
+static bool IsGlobalModernRuntime(void) {return ActiveRuntimeLayout()==GenshinRuntimeLayout::GlobalModernInput ||
+    ActiveRuntimeLayout()==GenshinRuntimeLayout::Global73;}
+static bool IsGlobalRuntime(void) {return GenshinUsesGlobalLayout(ActiveRuntimeLayout());}
 static bool IsModernRuntime(void) {return GenshinModernKeyboardPolicy(ActiveRuntimeLayout());}
 static bool UsesLegacyMetadataLayout(void) {return ActiveRuntimeLayout()==GenshinRuntimeLayout::MainlandInput;}
 static const char *RuntimeProfileName(void) {
@@ -46,21 +54,25 @@ static const char *RuntimeProfileName(void) {
         case GenshinRuntimeLayout::GlobalInput:return "global_legacy";
         case GenshinRuntimeLayout::ModernInput:return "modern_input";
         case GenshinRuntimeLayout::GlobalModernInput:return "global_modern_input";
+        case GenshinRuntimeLayout::Mainland73:return "mainland_73";
+        case GenshinRuntimeLayout::Global73:return "global_73";
         default:return "unsupported";
     }
 }
 static const GenshinManagedOffsets &GenshinOffsets(void) {
-    if(IsGlobalModernRuntime()) return GenshinGlobalModernOffsets;
-    if(IsModernRuntime()) return GenshinModernOffsets;
+    if(const auto *profile=GenshinProfileForLayout(ActiveRuntimeLayout()))return *profile->offsets;
     return IsGlobalRuntime()?GenshinGlobalOffsets:GenshinMainlandOffsets;
 }
-static const char *InputOwnerClassName(void) {return IsModernRuntime()?"MHCNPJOGAGH":"AADJAFKNJKO";}
-static const char *GameInputClassName(void) {return IsModernRuntime()?"JGAPEPKBJJP":"ELKFCMHKCNI";}
-static const char *UIOwnerClassName(void) {return IsModernRuntime()?"BOMCNPDGJOP":"DAEMCCNOCPF";}
-static const char *InputModeClassName(void) {return IsModernRuntime()?"HBPCBEIMOCC":"EKAEMFGFEMJ";}
-static const char *UILayoutClassName(void) {return IsModernRuntime()?"KIJKMLMBKCB":"MBGAPCMOGML";}
-static const char *ControlSwitchMethodName(void) {return IsModernRuntime()?"KDGDBHJKJBI":"PLCNIMKNPBL";}
-static const char *LayoutSwitchMethodName(void) {return IsModernRuntime()?"IGKCDAAKAOI":"FDDFPNEHHEH";}
+static const char *InputOwnerClassName(void) {return Is73Runtime()?"OGFHCKBNINB":IsModernRuntime()?"MHCNPJOGAGH":"AADJAFKNJKO";}
+static const char *GameInputClassName(void) {return Is73Runtime()?"IAIBEHLKPBO":IsModernRuntime()?"JGAPEPKBJJP":"ELKFCMHKCNI";}
+static const char *UIOwnerClassName(void) {return Is73Runtime()?"IPMOMCBHCEE":IsModernRuntime()?"BOMCNPDGJOP":"DAEMCCNOCPF";}
+static const char *UICurrentPageGetter(void) {return Is73Runtime()?"ANIFFNCPKPB":"LNIEPMLBPBG";}
+static const char *UIPageClassName(void) {return Is73Runtime()?"DPFJEKBHBOK":"GGOFADHAPNB";}
+static const char *UIProxyClassName(void) {return Is73Runtime()?"PFEJDIKNOBG":"AEHEPABFEBB";}
+static const char *InputModeClassName(void) {return Is73Runtime()?"EHDECPHLIDJ":IsModernRuntime()?"HBPCBEIMOCC":"EKAEMFGFEMJ";}
+static const char *UILayoutClassName(void) {return Is73Runtime()?"OKOKFOPLPLP":IsModernRuntime()?"KIJKMLMBKCB":"MBGAPCMOGML";}
+static const char *ControlSwitchMethodName(void) {return Is73Runtime()?"GCBCGBBCLLD":IsModernRuntime()?"KDGDBHJKJBI":"PLCNIMKNPBL";}
+static const char *LayoutSwitchMethodName(void) {return Is73Runtime()?"JFDGFANEIDO":IsModernRuntime()?"IGKCDAAKAOI":"FDDFPNEHHEH";}
 
 template<typename T> static T EngineFunction(uintptr_t va) {
     uintptr_t actual=GenshinRuntimeDiscovery::Resolve(ActiveRuntimeBindings(),va);
@@ -83,7 +95,9 @@ static uintptr_t ManagedMethodCode(void *method) {
 static void *ManagedFieldType(void *field) {
     return EngineFunction<void *(*)(void *)>(0x10e9bb6a0)(field);
 }
-static bool HasManagedField(void *cls,const char *name,size_t expectedOffset,const char *expectedType) {
+// A field may be inherited and its layout can differ between regional clients.
+// A zero expected offset requests lookup by name and type alone.
+static size_t ManagedInstanceFieldOffset(void *cls,const char *name,const char *expectedType,size_t expectedOffset=0) {
     auto next=EngineFunction<void *(*)(void *,void **)>(0x10e9bb5ec);
     auto fieldName=EngineFunction<const char *(*)(void *)>(0x10e9bb690);
     auto flags=EngineFunction<unsigned (*)(void *)>(0x10e9bb694);
@@ -95,12 +109,17 @@ static bool HasManagedField(void *cls,const char *name,size_t expectedOffset,con
         void *it=nullptr;
         for(unsigned i=0;i<4096;++i) {
             void *field=next(cls,&it);if(!field) break;
-            if((flags(field)&0x10) || offset(field)!=expectedOffset || (name && strcmp(fieldName(field),name))) continue;
+            if((flags(field)&0x10) || (name && strcmp(fieldName(field),name))) continue;
+            const auto at=offset(field);
+            if(expectedOffset && at!=expectedOffset) continue;
             void *type=fromType(ManagedFieldType(field));
-            if(type && !strcmp(className(type),expectedType)) return true;
+            if(type && !strcmp(className(type),expectedType)) return at;
         }
     }
-    return false;
+    return 0;
+}
+static bool HasManagedField(void *cls,const char *name,size_t expectedOffset,const char *expectedType) {
+    return expectedOffset && ManagedInstanceFieldOffset(cls,name,expectedType,expectedOffset)==expectedOffset;
 }
 static void *ManagedFieldClassAt(void *cls,size_t expectedOffset,const char *expectedType) {
     auto next=EngineFunction<void *(*)(void *,void **)>(0x10e9bb5ec);

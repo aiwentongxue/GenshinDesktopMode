@@ -9,10 +9,10 @@ static DesktopChatFocusRequest request;
 static GCController *requestController;
 static void *pageType,*finder;
 static bool FieldOffset(void *cls,const char *name,const char *type,size_t &result){
- auto next=EngineFunction<void *(*)(void *,void **)>(0x10e9bb5ec);auto fn=EngineFunction<const char *(*)(void *)>(0x10e9bb690);
- auto flags=EngineFunction<unsigned (*)(void *)>(0x10e9bb694);auto at=EngineFunction<unsigned (*)(void *)>(0x10e9bb69c);auto parent=EngineFunction<void *(*)(void *)>(0x10e9bb608);auto from=EngineFunction<void *(*)(void *)>(0x10e9bb5e0);
- for(unsigned i=0;cls&&i<16;cls=parent(cls),++i){void *it=nullptr;while(void *f=next(cls,&it))if(!(flags(f)&0x10)&&!strcmp(fn(f),name)){
-  void *c=from(ManagedFieldType(f));unsigned offset=at(f);if(c&&!strcmp(className(c),type)&&offset>=16&&offset<8192){result=offset;return true;}}}return false;
+    const auto at=ManagedInstanceFieldOffset(cls,name,type);
+    if(at<16 || at>=8192) return false;
+    result=at;
+    return true;
 }
 static int ID(void *o){void *v=Property(o,"GetInstanceID");return v?*(int *)((char *)v+16):0;}
 static void *Page(){

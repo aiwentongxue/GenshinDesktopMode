@@ -17,6 +17,22 @@ static size_t ownerStateOffset,leftListOffset,rightListOffset,ownerEnabledOffset
 static void *stateClass,*effectListClass;
 struct Shape {void *cls=nullptr;Mode mode=Mode::Off;size_t action=0,has=0,start=0,p0=0,p1=0;bool valid=false;};
 static Shape shapes[8];
+// State and parameter order can differ between regions of the same release.
+// Resolve instance fields by their type and name before reading any values.
+struct FeedbackSchema {
+    const char *action, *start, *priority, *feedbackStrength, *frequency, *amplitude, *end, *resistance;
+    const char *feedbackType, *vibrationType, *resistanceType;
+};
+static const FeedbackSchema &Schema() {
+    static constexpr FeedbackSchema v72{
+        "KJKJJEIFMNH","JPPJNDKGAPM","BIBKKIAPNCE","ENOANFBKALA","ENOANFBKALA","KAEKMOPCJGC","FMKHJAPHJFD","CEADPHMAHDP",
+        "FAPOMKLAPGO","LALHJLIAIAH","FAMIBPFOABN"};
+    static constexpr FeedbackSchema v73{
+        "JNIMCGEOHMM","GJHKCEAMMBO","FHKPOIOHKIO","AGFFDJDJPGH","LOEGECFMFKK","AGFFDJDJPGH","CEGIFGLGFOE","LHNHNIOHLOE",
+        "FKJOMJEOEMK","ANAHAOGKIOE","LIJKNJHABMJ"};
+    return Is73Runtime()?v73:v72;
+}
+static const char *ActionType(){return Is73Runtime()?"OMOCDFDBKGA":"OFGKAILMOFA";}
 static void *Field(void *cls,const char *wanted,const char *type,size_t &offset) {
     auto next=EngineFunction<void *(*)(void *,void **)>(0x10e9bb5ec);
     auto name=EngineFunction<const char *(*)(void *)>(0x10e9bb690);
@@ -35,18 +51,22 @@ static Shape *ShapeFor(void *cls) {
     for(auto &s:shapes)if(s.cls==cls)return s.valid?&s:nullptr;
     Shape *slot=nullptr;for(auto &s:shapes)if(!s.cls){slot=&s;break;}if(!slot)return nullptr;
     auto &s=*slot;s.cls=cls;const char *name=SceneUIProbe::className(cls);size_t nullable=0,value=0,has=0,priority=0;
-    void *n=Field(cls,"KJKJJEIFMNH","Nullable`1",nullable);
-    if(!n||!Field(n,nullptr,"OFGKAILMOFA",value)||!Field(n,nullptr,"Boolean",has)||
+    const auto &schema=Schema();
+    void *n=Field(cls,schema.action,"Nullable`1",nullable);
+    if(!n||!Field(n,nullptr,ActionType(),value)||!Field(n,nullptr,"Boolean",has)||
        value<16||has<16||value-16>4||has-16>4||
-       !Field(cls,"JPPJNDKGAPM","Single",s.start)||!Field(cls,"BIBKKIAPNCE","Int32",priority))return nullptr;
+       !Field(cls,schema.start,"Single",s.start)||!Field(cls,schema.priority,"Int32",priority))return nullptr;
     s.action=nullable+value-16;s.has=nullable+has-16;
-    if(!strcmp(name,"FAPOMKLAPGO")&&Field(cls,"ENOANFBKALA","Single",s.p0))s.mode=Mode::Feedback;
-    else if(!strcmp(name,"LALHJLIAIAH")&&Field(cls,"ENOANFBKALA","Single",s.p0)&&Field(cls,"KAEKMOPCJGC","Single",s.p1))s.mode=Mode::Vibration;
-    else if(!strcmp(name,"FAMIBPFOABN")&&Field(cls,"FMKHJAPHJFD","Single",s.p0)&&Field(cls,"CEADPHMAHDP","Single",s.p1))s.mode=Mode::Weapon;
+    if(!strcmp(name,schema.feedbackType)&&Field(cls,schema.feedbackStrength,"Single",s.p0))s.mode=Mode::Feedback;
+    else if(!strcmp(name,schema.vibrationType)&&Field(cls,schema.frequency,"Single",s.p0)&&Field(cls,schema.amplitude,"Single",s.p1))s.mode=Mode::Vibration;
+    else if(!strcmp(name,schema.resistanceType)&&Field(cls,schema.end,"Single",s.p0)&&Field(cls,schema.resistance,"Single",s.p1))s.mode=Mode::Weapon;
     else return nullptr;
     s.valid=true;Log(@"native_trigger effect_schema class=%s mode=%u original_evaluated_values=1",name,unsigned(s.mode));return &s;
 }
-static const NativeTriggerCode *Profile(){return IsGlobalModernRuntime()?NativeGlobalTriggerCode:NativeCNTriggerCode;}
+static const NativeTriggerCode *Profile(){
+    if(Is73Runtime())return IsGlobalModernRuntime()?NativeGlobalTriggerCode73:NativeCNTriggerCode73;
+    return IsGlobalModernRuntime()?NativeGlobalTriggerCode:NativeCNTriggerCode;
+}
 static bool ProfileMatches() {
     if(!IsModernRuntime())return false;
     for(unsigned i=0;i<4;++i){auto &p=Profile()[i];const void *code=RuntimeImageRange(p.address,32,false);if(!code||memcmp(code,p.bytes,32))return false;}
@@ -154,18 +174,22 @@ static bool TryInstall() {
     char *owner=VerifiedInputOwner();if(!owner)return false;
     if(!ProfileMatches()){refused=true;Log(@"native_trigger refused=1 reason=code_profile");return false;}
     ownerClass=*(void **)owner;auto method=ControlDevice::MethodAt;
-    stateClass=Field(ownerClass,"JBPBGCEKOFE","EKDEHFEPLNC",ownerStateOffset);
-    if(!stateClass||!Field(ownerClass,"LIIOAFLGCOI","Boolean",ownerEnabledOffset))return false;
-    effectListClass=Field(stateClass,"<ADCFAIJFJEH>k__BackingField","List`1",leftListOffset);
-    if(!effectListClass||Field(stateClass,"<DDOCAJEFEIJ>k__BackingField","List`1",rightListOffset)!=effectListClass||
-       !HasManagedField(effectListClass,nullptr,16,"PJFHODNAILN[]")||
+    const bool v73=Is73Runtime();
+    stateClass=Field(ownerClass,v73?"LPAJGFOKHFG":"JBPBGCEKOFE",v73?"CNNIODBPAKD":"EKDEHFEPLNC",ownerStateOffset);
+    if(!stateClass||!Field(ownerClass,v73?"HNDOEMPOKMD":"LIIOAFLGCOI","Boolean",ownerEnabledOffset))return false;
+    const char *left=v73?"<OCPBEMHMDJC>k__BackingField":"<ADCFAIJFJEH>k__BackingField";
+    const char *right=v73?"<DHOBCAAGCMA>k__BackingField":"<DDOCAJEFEIJ>k__BackingField";
+    effectListClass=Field(stateClass,left,"List`1",leftListOffset);
+    if(!effectListClass||Field(stateClass,right,"List`1",rightListOffset)!=effectListClass||
+       leftListOffset==rightListOffset||
+       !HasManagedField(effectListClass,nullptr,16,v73?"AKIJECCGHNF[]":"PJFHODNAILN[]")||
        !HasManagedField(effectListClass,nullptr,24,"Int32"))return false;
     updateInfo=method(ownerClass,(uintptr_t)F<void *>(Profile()[0].address),"Void",{});
     capabilityInfo=method(ownerClass,(uintptr_t)F<void *>(Profile()[1].address),"Boolean",{});
-    inputInfo=method(ownerClass,(uintptr_t)F<void *>(Profile()[2].address),"JGAPEPKBJJP",{});
+    inputInfo=method(ownerClass,(uintptr_t)F<void *>(Profile()[2].address),GameInputClassName(),{});
     if(!updateInfo||!capabilityInfo||!inputInfo)return false;
     void *input=SceneUIProbe::Call(inputInfo,owner);if(!input)return false;
-    bindingsInfo=method(*(void **)input,(uintptr_t)F<void *>(Profile()[3].address),"Void",{"ControllerType","OFGKAILMOFA","List`1"});
+    bindingsInfo=method(*(void **)input,(uintptr_t)F<void *>(Profile()[3].address),"Void",{"ControllerType",ActionType(),"List`1"});
     void *activator=SceneUIProbe::findClass("mscorlib.dll","System","Activator");
     createInstanceInfo=activator?ControlDevice::Method(activator,"CreateInstance","Object",{"Type"}):nullptr;
     if(!bindingsInfo||!createInstanceInfo)return false;

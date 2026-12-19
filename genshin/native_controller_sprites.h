@@ -51,10 +51,15 @@ static bool TryInstall() {
     char *owner=VerifiedInputOwner();
     void *game=owner?*(void **)(owner+GenshinOffsets().ownerGameInput):nullptr;
     if(!game||strcmp(className(*(void **)game),GameInputClassName()))return false;
-    loaderOffset=IsGlobalModernRuntime()?96:72;
-    void *cls=ManagedFieldClassAt(*(void **)game,loaderOffset,"AEHEPABFEBB");
+    loaderOffset=Is73Runtime()?ManagedInstanceFieldOffset(*(void **)game,"FFIHAPHNCMC",UIProxyClassName()):
+        (IsGlobalModernRuntime()?96:72);
+    if(loaderOffset<16||loaderOffset>4096||loaderOffset%sizeof(void *))return false;
+    void *cls=ManagedFieldClassAt(*(void **)game,loaderOffset,UIProxyClassName());
     if(!cls)return false;
-    const auto &entry=IsGlobalModernRuntime()?ControllerGlyphProfiles::sprite_global:ControllerGlyphProfiles::sprite_cn;
+    using namespace ControllerGlyphProfiles;
+    const auto *selected=GenshinSelectFeatureProfile(ActiveRuntimeLayout(),sprite_cn,sprite_global,sprite_cn73,sprite_global73);
+    if(!selected)return false;
+    const auto &entry=*selected;
     const void *body=RuntimeImageRange(entry.address,sizeof(entry.expected),false);
     if(!body||memcmp(body,entry.expected,sizeof(entry.expected)))return false;
     void *method=ControlDevice::MethodAt(cls,(uintptr_t)body,"Sprite",{"String","String"});

@@ -53,7 +53,7 @@ static void Install() {
     [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *) {
         if(!NativeBridge::nativeDesktopMouseUI.load() || NativeBridge::nativeOverlayActive.load() ||
            NativeBridge::controllerInputActive.load() || !NativeBridge::IsForeground() ||
-           !WantsVisibleCursor()) return;
+           !WantsVisibleCursor() || NativeBridge::DirectMapOpen()) return;
         if(void *page=ActivePage()) RepairMoveHints(page);
     }];
 }

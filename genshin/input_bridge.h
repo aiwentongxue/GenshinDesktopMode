@@ -5,6 +5,7 @@
 #include <array>
 #include "keyboard_state.h"
 #include "primary_button.h"
+#include "map_motion.h"
 #include "hardware_state.h"
 #include "scroll_state.h"
 #include "screen_metrics.h"
@@ -33,7 +34,6 @@ static std::atomic<uint32_t> handoffMouseBlocked{0};
 static void (*stopControllerFeedback)(void);
 // Read-only device activity is sampled after the native update has returned;
 // mode rebuilding is queued outside this engine call.
-// Sample the latest OS position once before Unity consumes this frame's input.
 // Observe the original AppKit dispatch before local monitors may consume Esc.
 // The observer queues mode changes; it never consumes or modifies the event.
 static void (*observeDesktopEvent)(id event);
@@ -47,8 +47,16 @@ static std::mutex mutex;
 static KeyboardState keyboard;
 static auto &heldKeys=keyboard.held;
 static std::array<bool,7> mouseButtons;
-static DesktopPrimaryButton primaryButton;
-static bool primaryUsesEvents,mouseReleasePending;
+static DesktopPrimaryButton primaryButton,secondaryButton;
+static DesktopMapMotion mapMotion;
+static DesktopMapClock mapClock;
+static std::atomic<double> mapFrameTime{0};
+static std::atomic<bool> mapReleased{false}, mapMoved{false};
+static bool DirectMapOpen() {
+    return mapContextReader && mapContextReader()==1 && nativeDesktopMouseUI &&
+        !controllerInputActive && !nativeOverlayActive;
+}
+static bool buttonEventsEnabled,mouseReleasePending;
 static float deltaX,deltaY;
 static DesktopWheelRouter scroll;
 static std::atomic<bool> systemScrollActive{false};
@@ -98,6 +106,11 @@ static void SuppressNoticeEscape(void) {
 }
 static void CancelMouseLocked(void) {
     primaryButton.cancel();
+    mapMotion.reset();
+    mapClock.reset();
+    mapFrameTime=0;
+    secondaryButton.cancel();
+    mapReleased=false;mapMoved=false;
     hasPointerPosition=false;
     mouseButtons.fill(false);
     mouseReleasePending=true;
@@ -142,6 +155,14 @@ static void Deactivate(void) {
 static void Move(float x,float y) {
     std::lock_guard<std::mutex> guard(mutex);if(keyboard.active){deltaX+=x;deltaY+=y;}
 }
+// Keep both representations of a map packet in the same input frame.
+static void MapMotion(float x,float y,float dx,float dy,double timestamp) {
+    std::lock_guard<std::mutex> guard(mutex);
+    if(!keyboard.active)return;
+    primaryButton.motion({x,y,true});
+    mapMotion.push(x,y,timestamp);
+    deltaX+=dx; deltaY+=dy;
+}
 static bool PacketUsesInteractionWheel(uint32_t target) {
     return target==1 && interactionWheelContext && interactionWheelContext();
 }
@@ -183,22 +204,34 @@ static void MouseButton(unsigned button,bool pressed) {
     if (button>=7) return;
     uint32_t mask=1u<<button;
     std::lock_guard<std::mutex> guard(mutex);
-    if(button==0 && primaryUsesEvents) return;
+    if(button<2 && buttonEventsEnabled) return;
     if(!pressed) handoffMouseBlocked.fetch_and(~mask);
     mouseButtons[button]=keyboard.active && !controllerInputActive && pressed && !(handoffMouseBlocked.load()&mask);
 }
-static void EnablePrimaryEvents(void) {
+static void EnableButtonEvents(void) {
     std::lock_guard<std::mutex> guard(mutex);
-    if(!primaryUsesEvents) {CancelMouseLocked();primaryUsesEvents=true;}
+    if(!buttonEventsEnabled) {CancelMouseLocked();buttonEventsEnabled=true;}
 }
 static void PrimaryEvent(bool down,bool eligible,DesktopPrimaryButton::Point point) {
     std::lock_guard<std::mutex> guard(mutex);
     if(!down) handoffMouseBlocked.fetch_and(~1u);
-    if(!primaryUsesEvents || controllerInputActive || nativeOverlayActive || !keyboard.active ||
+    if(!buttonEventsEnabled || controllerInputActive || nativeOverlayActive || !keyboard.active ||
        (down && (handoffMouseBlocked.load() & 1u))) return;
     // A real new AppKit down is authoritative even if a trackpad never
     // exposed its previous tap in the physical button mask.
-    primaryButton.event(down,eligible,point);
+    const auto [w,h]=screenMetrics.read();
+    mapMotion.reset();
+    primaryButton.event(down,eligible,point,DirectMapOpen(),w,h);
+}
+// The system-wide button mask can change without a right click in this
+// window. Only an event delivered here may start a sprint. Keep a separate
+// edge queue so a quick right click cannot consume a pending map release.
+static void SecondaryEvent(bool down,bool eligible) {
+    std::lock_guard<std::mutex> guard(mutex);
+    if(!down) handoffMouseBlocked.fetch_and(~2u);
+    if(!buttonEventsEnabled || controllerInputActive || nativeOverlayActive || !keyboard.active ||
+       (down && (handoffMouseBlocked.load() & 2u))) return;
+    secondaryButton.event(down,eligible,{});
 }
 static void SetControllerOwnership(bool controller) {
     if(controllerInputActive.load()==controller) return;
@@ -239,7 +272,7 @@ static void Update(char *manager) {
         uint32_t blocked=handoffMouseBlocked.fetch_and((uint32_t)rawMouse);
         NSUInteger physicalMouse=foreground?(rawMouse&~(NSUInteger)blocked):0;
         if(nativeDesktopMouseUI.load()) {
-            for(unsigned b=primaryUsesEvents?1:0;b<7;++b)
+            for(unsigned b=buttonEventsEnabled?2:0;b<7;++b)
                 mouseButtons[b]=!nativeOverlayActive && (physicalMouse&(1UL<<b))!=0;
         }
         events.swap(keyboard.pending);
@@ -252,15 +285,30 @@ static void Update(char *manager) {
         mosScroll=scroll.usingMos();
         sx=(float)wheel.x;sy=(float)wheel.y;
         px=normalizedX;py=normalizedY;positioned=hasPointerPosition;
-        if(primaryUsesEvents && !mouseReleasePending && mouseOwned && foreground && !nativeOverlayActive) {
+        bool released=false,moved=false;
+        if(buttonEventsEnabled && !mouseReleasePending && mouseOwned && foreground && !nativeOverlayActive) {
             auto frame=primaryButton.frame((rawMouse&1u)!=0);
             mouseButtons[0]=frame.down;
+            mouseButtons[1]=secondaryButton.frame((rawMouse&2u)!=0).down;
+            released=frame.map && !frame.down && frame.explicitEdge;
+            moved=frame.map && frame.moved;
             if(frame.position.valid) {px=frame.position.x;py=frame.position.y;positioned=true;}
+            if (DirectMapOpen()) {
+                const auto phase=mapClock.tick(CACurrentMediaTime());
+                mapFrameTime=phase;
+                if (frame.map && frame.down && !frame.explicitEdge && frame.position.valid && mapDragActive)
+                    mapMotion.position(phase,mapClock.period(),px,py);
+            } else if (mapFrameTime.load()!=0) {
+                mapClock.reset();
+                mapMotion.reset();
+                mapFrameTime=0;
+            }
         }
         buttons=mouseButtons;
         if(mouseReleasePending || !mouseOwned || !foreground || nativeOverlayActive) buttons.fill(false);
         uint32_t mask=0;
         for(unsigned b=0;b<buttons.size();++b) if(buttons[b]) mask|=1u<<b;
+        mapMoved=moved;mapReleased=released;
         physicalMouseSnapshot=mask;
         zoomGain=interactionWheelDiscrete?1.0f:DesktopWheelZoomPolicy::gain(mosScroll,zoomContext);
         sx*=zoomGain;sy*=zoomGain;

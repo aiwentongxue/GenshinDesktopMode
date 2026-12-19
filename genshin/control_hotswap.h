@@ -256,10 +256,18 @@ static id ObserveEvent(id event) {
 }
 static void ObserveDispatch(id event) {ObserveEvent(event);}
 static bool CanBatchMapMotion(void) {
-    return DesktopControlPreference::bootstrapReady.load() &&
-        DesktopControlPreference::gameplayReady.load() &&
-        !NativeBridge::controllerInputActive.load() && !pending.pending &&
-        DesktopControlPreference::SavedMode()==2;
+    if(!DesktopControlPreference::bootstrapReady.load() || !DesktopControlPreference::gameplayReady.load() ||
+       NativeBridge::controllerInputActive.load() || pending.pending) return false;
+    // A high-report-rate mouse can deliver dozens of events per input frame.
+    // Controller and focus transitions above still take effect immediately.
+    static uint64_t lastFrame=UINT64_MAX;
+    static bool keyboardMode;
+    const auto frame=NativeBridge::frames.load();
+    if(frame!=lastFrame) {
+        lastFrame=frame;
+        keyboardMode=DesktopControlPreference::SavedMode()==2;
+    }
+    return keyboardMode;
 }
 static void ObserveBatchedMapMotion(double x,double y) {
     // Preserve the continuous-motion intent latch while keyboard already owns

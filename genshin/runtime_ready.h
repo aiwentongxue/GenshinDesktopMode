@@ -38,3 +38,18 @@ static void InstallDeferredDesktopDevices(void) {
     }];
     Log(@"desktop_devices_waiting_for_runtime=1");
 }
+
+// The first input update establishes that Unity is ready for managed lookups.
+// The main queue can run long before that on a cold or slow launch.
+static void AfterFirstNativeInputFrame(dispatch_block_t install) {
+    if (NativeBridge::frames.load()) {
+        install();
+        return;
+    }
+    NSTimer *timer = [NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *poll) {
+        if (!NativeBridge::frames.load()) return;
+        [poll invalidate];
+        install();
+    }];
+    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+}

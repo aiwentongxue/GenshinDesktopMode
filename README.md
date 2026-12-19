@@ -4,6 +4,18 @@
 
 Genshin Desktop Mode is a keyboard, mouse, and controller compatibility plugin for the iOS version of Genshin Impact running through PlayCover on Apple Silicon Macs.
 
+## R46-iven.5
+
+同步 Paimonia 0.3.3 内置键鼠插件的原神 7.3 适配，并保留 7.2 运行时配置。插件现在可识别国服与国际服 7.3.0 的桌面输入、控制器和系统菜单布局；同时包含地图空白处单击新建标记、拖动平滑与松手惯性的键鼠更新。
+
+This update syncs the Genshin 7.3 adaptation from the desktop plugin bundled with Paimonia 0.3.3 while keeping the 7.2 runtime profiles. It recognizes the desktop input, controller and system-menu layouts of both 7.3.0 clients and includes the map pin, smoother drag and inertia updates.
+
+本仓库继续提供独立 Basic 构建，不包含 Paimonia 启动器专用的画质菜单、附加效果和登录页版本标识。
+
+This repository continues to provide the standalone Basic build without Paimonia's launcher-only graphics menu, extra effects and login-label customization.
+
+[下载本分支的 R46-iven.5 Basic 版](https://github.com/aiwentongxue/GenshinDesktopMode/releases/tag/R46-iven.5)
+
 ## R46-iven.4
 
 修复圣遗物合成、武器强化和圣遗物强化的素材多选。用鼠标左键按住一件素材，再拖过其他素材，可连续选中。
@@ -46,7 +58,7 @@ The fork uses a native gold pointer, yields to macOS menus and panels, and adds 
 - 鼠标拖动地图时，金色光标与地标同步移动。鼠标单击或触控板轻点地图空白处可以新建标记。
 - 切换账号时由账号弹窗独占鼠标点击，返回标题页后可看到云层、门、「点击进入」和两侧按钮。
 - 游戏使用系统默认的绘图缓冲设置。手柄热切换期间在主线程查询游戏界面。
-- 国服和国际服使用同一份插件，已核对两个 7.2 客户端的运行时结构。
+- 国服和国际服使用同一份插件，已核对两个 7.2 和两个 7.3 客户端的运行时结构。
 
 [下载 R46](https://github.com/cnSniperMike/GenshinDesktopMode/releases/tag/R46)。需要完整手柄震动时，请选择 `GenshinDesktopMode_R46.dylib`。基础版文件名带有 `_Basic`。
 

@@ -42,9 +42,10 @@ static bool TryInstall(){
  if(!page||!button)return false;
  void *drag=ControlDevice::Method(button,"OnDrag","Void",{"PointerEventData"});
  setTarget=ControlDevice::Method(page,"SetTargetTime","Void",{"Vector2"});
- bool global=IsGlobalModernRuntime();
- if(!Profile(drag,global?NativeClockProfiles::button_drag_global:NativeClockProfiles::button_drag_cn)||
-    !Profile(setTarget,global?NativeClockProfiles::clock_set_target_global:NativeClockProfiles::clock_set_target_cn))return false;
+ using namespace NativeClockProfiles;
+ const auto *buttonProfile=GenshinSelectFeatureProfile(ActiveRuntimeLayout(),button_drag_cn,button_drag_global,button_drag_cn73,button_drag_global73);
+ const auto *timeProfile=GenshinSelectFeatureProfile(ActiveRuntimeLayout(),clock_set_target_cn,clock_set_target_global,clock_set_target_cn73,clock_set_target_global73);
+ if(!buttonProfile||!timeProfile||!Profile(drag,*buttonProfile)||!Profile(setTarget,*timeProfile))return false;
  if(!NativeChatFocus::FieldOffset(page,"_hourHand","MonoActionBtn",handOffset)||
     !NativeChatFocus::FieldOffset(page,"_hourHandRoot","Transform",rootOffset)||
     !NativeChatFocus::FieldOffset(page,"canUseClock","Boolean",usableOffset)||

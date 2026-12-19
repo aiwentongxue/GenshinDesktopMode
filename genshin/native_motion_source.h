@@ -67,7 +67,9 @@ static void *CreateSource(void *allocator) {
 static bool Register(void) {
     static bool attempted=false,registered=false;
     if(attempted)return registered;attempted=true;
-    const auto *profile=IsGlobalModernRuntime()?MotionSourceGlobalProfile:MotionSourceCNProfile;
+    if(!IsModernRuntime())return false;
+    const auto *profile=Is73Runtime()?(IsGlobalModernRuntime()?MotionSourceGlobalProfile73:MotionSourceCNProfile73):
+        (IsGlobalModernRuntime()?MotionSourceGlobalProfile:MotionSourceCNProfile);
     for(unsigned i=0;i<6;++i){
         const void *p=RuntimeImageRange(profile[i].address,32,false);
         if(!p||memcmp(p,profile[i].bytes,32)){

@@ -32,6 +32,10 @@ static void Install(void) {
     const bool global=IsGlobalModernRuntime();
     uintptr_t address=global?ControllerMobileGateGlobalAddress:ControllerMobileGateCNAddress;
     const uint8_t *expected=global?ControllerMobileGateGlobalExpected:ControllerMobileGateCNExpected;
+    if (Is73Runtime()) {
+        address = global ? ControllerMobileGateGlobal73Address : ControllerMobileGateCN73Address;
+        expected = global ? ControllerMobileGateGlobal73Expected : ControllerMobileGateCN73Expected;
+    }
     const uint8_t *target=RuntimeImageRange(address,32,false);
     if(!target || memcmp(target,expected,32)) {
         Log(@"desktop_controller_layout refused_unexpected_ui_predicate profile=%s",RuntimeProfileName());

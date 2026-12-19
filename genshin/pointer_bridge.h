@@ -68,7 +68,7 @@ static bool ShouldForwardNativeGesture(const DesktopPrimaryButton::Point &point)
     return desktopNativePressInContent && NativeBridge::nativeDesktopMouseUI.load() &&
         !pointerCaptureSuspended && !nativePointerCaptured && NativeBridge::IsForeground() &&
         !NativeBridge::nativeOverlayActive.load() && !NativeBridge::controllerInputActive.load() &&
-        WantsVisibleCursor() && (NativeHousingEditor::ActivePage() || NativeMaterialSelection::BeginsSlide(point));
+        WantsVisibleCursor() && !NativeBridge::DirectMapOpen() && (NativeHousingEditor::ActivePage() || NativeMaterialSelection::BeginsSlide(point));
 }
 static DesktopMouseEventSequence desktopButtonSequence;
 static DesktopMouseEventSequence desktopDragSequence;
@@ -174,7 +174,7 @@ static CGPoint DesktopMouseLocation(void) {
 }
 static int WarpDesktopPointer(CGPoint point) {
     if(!warpPointer) return -1;
-    // Batched map packets do not update the relative-motion history. If a
+    // Batched map packets leave absolute sampling to the game frame. If a
     // menu closes before that frame, seed the real pre-warp location now so
     // the first camera delta cannot include a stale map position.
     if(desktopMapMotionBatched) {
@@ -224,6 +224,7 @@ static void ReleasePointerCapture(void) {
     if(!nativePointerCaptured) return;
     int result=associatePointer?associatePointer(true):-1;
     nativePointerCaptured=false;
+    desktopButtonSequence.reset();
     desktopDragSequence.reset();
     desktopMotionSequence.reset();
     desktopTouchHistory.reset();
@@ -243,7 +244,6 @@ static void ReleaseFreePointerTracking(void) {
 }
 static DesktopMapPointerFrame desktopMapFrame;
 static __weak id desktopMapFrameWindow;
-// All three mouse edges use the location AppKit captured for that event.
 static CGPoint GameMouseEventPoint(id window,id event) {
     CGPoint local=((CGPoint (*)(id,SEL))objc_msgSend)(event,sel_registerName("locationInWindow"));
     CGPoint screen=((CGPoint (*)(id,SEL,CGPoint))objc_msgSend)(window,sel_registerName("convertPointToScreen:"),local);
@@ -255,21 +255,17 @@ static bool DefersMapPointerPacket(void) {
     return desktopMapFrame.ready() && NativeBridge::mapDragActive &&
         !NativeBridge::nativeOverlayActive && !pointerCaptureSuspended;
 }
-static bool PrepareMapPointerFrame(id window) {
-    if(desktopMapFrame.ready()&&desktopMapFrameWindow==window)return true;
-    CGRect bounds;
-    if(!GameContentBounds(bounds))return false;
-    desktopMapFrameWindow=window;
-    return desktopMapFrame.publish(bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height,
-        NativeBridge::mapFocusRevision.load());
+static bool MapMotionPoint(id window,id event,float &x,float &y) {
+    if (!desktopNativePressInContent || desktopNativeGestureSequence || !NativeBridge::DirectMapOpen() ||
+        window!=desktopMapFrameWindow || !desktopMapFrame.ready()) return false;
+    const auto local=MacPointerSend<CGPoint>(event,"locationInWindow");
+    return desktopMapFrame.position(local.x,local.y,NativeBridge::mapFocusRevision.load(),x,y);
 }
 static void SyncFreeDesktopPointer(const CGPoint *eventLocation=nullptr) {
-    if(DefersMapPointerPacket() || (!eventLocation && desktopNativePressInContent &&
-        NativeBridge::mapPageVisible.load())) return;
+    if(DefersMapPointerPacket()) return;
     if(ControllerOwnsGamePointer()) return;
-    // Title-screen clicks arrive before the first camera lock.
+    // The title screen can receive clicks before Unity ever enters camera lock.
     if(pointerCaptureSuspended || nativePointerCaptured || NativeBridge::accountSheetActive ||
-       (!gameplayPointerStarted && NativeBridge::nativeOverlayActive) ||
        (gameplayPointerStarted && !WantsVisibleCursor()) || !NativeBridge::IsForeground()) return;
     CGRect bounds;if(!GameContentBounds(bounds)) return;
     capturedPointer=eventLocation?*eventLocation:DesktopMouseLocation();
@@ -309,6 +305,9 @@ static void ReconcilePointerCapture(void) {
         waitForContent = false;
         int result=associatePointer(false);
         if(result) {Log(@"pointer_capture failed=%d",result);return;}
+        desktopNativeGestureSequence=false;
+        desktopControllerHandoffPress=false;
+        NativeBridge::CancelDesktopPointer();
         nativePointerCaptured=true;
         capturedNativeWindow=NativeGameWindow();
         previousMouseMovedEvents=((BOOL (*)(id,SEL))objc_msgSend)(capturedNativeWindow,sel_registerName("acceptsMouseMovedEvents"));
@@ -413,6 +412,7 @@ static void SetMacPointerHost(id window) {
         MacPointerSend<NSUInteger>(NSClassFromString(@"NSEvent"), "pressedMouseButtons")));
     ReleasePointerCapture();
     ReleaseFreePointerTracking();
+    desktopButtonSequence.reset();
     desktopDragSequence.reset();
     desktopMotionSequence.reset();
     desktopTouchHistory.reset();
@@ -435,10 +435,22 @@ static void RefreshMacPointerHost(id eventWindow) {
 }
 
 static bool GameOwnsMacEvent(id target) {
-    // AppKit can address a tooltip while the game remains the key window.
+    // An event for another window is not a focus transition. Keep ownership
+    // tied to the key window and let AppKit deliver the foreign event.
     if (!gameHostWindow || (target && target != gameHostWindow) || NativeBridge::macWindowSuspended.load())
         RefreshMacPointerHost(target);
     return NativeGameWindow() && (!target || target == gameHostWindow);
+}
+
+static void SyncClickLocation(id target, id event) {
+    if (NativeBridge::nativeOverlayActive || nativePointerCaptured || pointerCaptureSuspended ||
+        ControllerOwnsGamePointer() || !NativeBridge::IsForeground()) return;
+    CGRect bounds;
+    if (!GameContentBounds(bounds)) return;
+    CGPoint point = target ? GameMouseEventPoint(target, event) : DesktopMouseLocation();
+    bool inside=CGRectContainsPoint(bounds,point);
+    if (inside) SyncFreeDesktopPointer(&point);
+
 }
 
 static void InstallMacPointerHost() {
@@ -536,9 +548,9 @@ static id ProcessDesktopMouseMotion(id event) {
     // The same event can cross NSApplication, NSWindow and local monitors.
     // Forward its native system delta once, including held-button movement.
     if(!desktopMotionSequence.firstDelivery(event)) return event;
-    id window=((id (*)(id,SEL))objc_msgSend)(event,sel_registerName("window"));
-    CGPoint location=type==6 && window && !nativePointerCaptured ?
-        GameMouseEventPoint(window,event) : DesktopMouseLocation();
+    float mapX=0,mapY=0;
+    const bool map=type==6 && MapMotionPoint(MacPointerSend(event,"window"),event,mapX,mapY);
+    CGPoint location=map?GameMouseEventPoint(MacPointerSend(event,"window"),event):DesktopMouseLocation();
     double dx=((CGFloat (*)(id,SEL))objc_msgSend)(event,sel_registerName("deltaX"));
     double dy=((CGFloat (*)(id,SEL))objc_msgSend)(event,sel_registerName("deltaY"));
     auto delta=desktopMotion.consume({dx,dy},{location.x,location.y});
@@ -563,7 +575,8 @@ static id ProcessDesktopMouseMotion(id event) {
                 (unsigned long)type,dx,dy,cgDouble(cg,4),cgDouble(cg,5));
         }
         }
-        if(!NativeBridge::nativeOverlayActive) NativeBridge::Move(delta.x,-delta.y);
+        if(map) NativeBridge::MapMotion(mapX,mapY,delta.x,-delta.y,MacPointerSend<double>(event,"timestamp"));
+        else if(!NativeBridge::nativeOverlayActive) NativeBridge::Move(delta.x,-delta.y);
         // SDK web windows still resolve their own pointer and viewport.
         if(NativeBridge::nativeOverlayActive) SyncFreeDesktopPointer();
         else SyncFreeDesktopPointer(&location);
@@ -574,15 +587,19 @@ static id ProcessDesktopMouseMotion(id event) {
     }
     return event;
 }
-static void ObservePrimaryEvent(id window,id event,NSUInteger type) {
-    if(!window || (type!=1 && type!=2) || !desktopButtonSequence.firstDelivery(event)) return;
-    bool down=type==1;
-    if (NativeAccountInput::Refresh(down)) {
-        desktopNativePressInContent=false;
-        desktopNativeGestureSequence=false;
-        desktopControllerHandoffPress=false;
+static void ObserveDesktopButton(id window,id event,NSUInteger type) {
+    if(!window || type<1 || type>4 || !desktopButtonSequence.firstDelivery(event)) return;
+    if(type==1 || type==2) {
+        if(NativeAccountInput::Refresh(type==1)) {
+            desktopNativePressInContent=false;
+            desktopNativeGestureSequence=false;
+            desktopControllerHandoffPress=false;
+            return;
+        }
+    } else if(NativeBridge::accountSheetActive.load()) {
         return;
     }
+    bool down=type==1 || type==3;
     bool game=window && window==NativeGameWindow() && !pointerCaptureSuspended &&
         DesktopWebAppIsActive() && NativeBridge::IsForeground() && !NativeBridge::nativeOverlayActive;
     bool inside=false;
@@ -600,10 +617,20 @@ static void ObservePrimaryEvent(id window,id event,NSUInteger type) {
     }
     NSUInteger flags=((NSUInteger (*)(id,SEL))objc_msgSend)(event,sel_registerName("modifierFlags"));
     bool eligible=inside && !(flags&(1ULL<<20));
+    if(type==3 || type==4) {
+        NativeBridge::SecondaryEvent(down,eligible || (game && nativePointerCaptured && !(flags&(1ULL<<20))));
+        return;
+    }
     if(down) {
         desktopMapFrame.cancel();
         desktopNativePressInContent=eligible;
         desktopNativeGestureSequence=ShouldForwardNativeGesture(point);
+        if(eligible && point.valid && !desktopNativeGestureSequence && NativeBridge::DirectMapOpen()) {
+            const auto local=MacPointerSend<CGPoint>(event,"locationInWindow");
+            desktopMapFrameWindow=window;
+            desktopMapFrame.capture(local.x-point.x*bounds.size.width,local.y-point.y*bounds.size.height,
+                bounds.size.width,bounds.size.height,NativeBridge::mapFocusRevision.load());
+        }
         desktopControllerHandoffPress=eligible && NativeBridge::controllerInputActive.load();
     } else if(game && point.valid && desktopNativePressInContent) {
         desktopMapFrame.cancel();
@@ -615,17 +642,19 @@ static void ObservePrimaryEvent(id window,id event,NSUInteger type) {
 }
 static void DispatchDesktopWindowEvent(id window,SEL selector,id event) {
     NSUInteger type=((NSUInteger (*)(id,SEL))objc_msgSend)(event,sel_registerName("type"));
-    if (!GameOwnsMacEvent(window)) {
+    id target = window;
+    if (!GameOwnsMacEvent(target)) {
         originalWindowSendEvent(window, selector, event);
         return;
     }
-    if (type == 5 || type == 8 || type == 9 || type == 17) {
-        if (!gameplayPointerStarted || type != 5) UpdateCursorImage();
-    }
-    ObservePrimaryEvent(window,event,type);
+    ObserveDesktopButton(window,event,type);
     if (NativeBridge::accountSheetActive.load()) {
         originalWindowSendEvent(window,selector,event);
         return;
+    }
+    if (type==3 || type==4 || type==25 || type==26) SyncClickLocation(window,event);
+    if (type == 5 || type == 8 || type == 9 || type == 17) {
+        if (!gameplayPointerStarted || type != 5) UpdateCursorImage();
     }
     if(type==22) {
         auto key=DesktopScrollKey(event);DesktopScrollDispatchScope delivery(key);
@@ -642,7 +671,11 @@ static void DispatchDesktopWindowEvent(id window,SEL selector,id event) {
             return;
         }
         if(drag) event=ProcessDesktopMouseMotion(event);
-        else if(type!=2) SyncFreeDesktopPointer();
+        else if (type==2 && desktopNativePressInContent) {
+            desktopMapFrame.cancel();
+            const CGPoint point=GameMouseEventPoint(window,event);
+            SyncFreeDesktopPointer(&point);
+        } else SyncFreeDesktopPointer();
         if(++delivered<=3 || delivered%1200==0)
             Log(@"drag_window_dispatch delivered=%llu duplicates=%llu",delivered,duplicates);
         // Absolute position/button state already drives the native Unity UI
@@ -666,7 +699,7 @@ static bool DispatchOwnedMapMotion(id event,NSUInteger type) {
     // instead of repeating scene/window queries and device detection at the
     // mouse's report rate. Down/up, hover, web, chrome and mode changes retain
     // the original route. No synthetic event or touch is produced.
-    if(type!=6 || desktopNativeGestureSequence || !NativeBridge::mapDragActive.load() || NativeBridge::nativeOverlayActive.load() ||
+    if(type!=6 || desktopNativeGestureSequence || !desktopMapFrame.ready() || !NativeBridge::DirectMapOpen() ||
        pointerCaptureSuspended || !desktopNativePressInContent ||
        !NativeBridge::nativePointerGestures.load() || !NativeBridge::nativeDesktopMouseUI.load() ||
        ControllerOwnsGamePointer() || nativePointerCaptured || !WantsVisibleCursor() ||
@@ -677,23 +710,24 @@ static bool DispatchOwnedMapMotion(id event,NSUInteger type) {
     if(!window || window!=NativeGameWindow() || !DesktopWebAppIsActive() || (flags&(1ULL<<20)))return false;
     double dx=((CGFloat (*)(id,SEL))objc_msgSend)(event,sel_registerName("deltaX"));
     double dy=((CGFloat (*)(id,SEL))objc_msgSend)(event,sel_registerName("deltaY"));
-    if(!std::isfinite(dx)||!std::isfinite(dy)||!PrepareMapPointerFrame(window))return false;
+    float mapX,mapY;
+    if(!std::isfinite(dx)||!std::isfinite(dy)||!MapMotionPoint(window,event,mapX,mapY))return false;
     if(!desktopMotionSequence.firstDelivery(event))return true;
     NativeBridge::observeBatchedMapMotion(dx,dy);
-    auto frame=desktopMapFrame.snapshot();
-    CGPoint point=GameMouseEventPoint(window,event);
-    double u,v;
-    if(frame.position(point.x,point.y,u,v) &&
-       desktopMapFrame.record(frame,NativeBridge::mapFocusRevision.load(),point.x,point.y)) {
-        NativeBridge::Position(u,v);
-    }
-    NativeBridge::Move(dx,-dy);desktopMapMotionBatched=true;
+    // Retain event timestamps for one absolute sample per input frame.
+    // The relative axes and queued button edges stay unfiltered.
+    NativeBridge::MapMotion(mapX,mapY,dx,-dy,MacPointerSend<double>(event,"timestamp"));
+    desktopMapMotionBatched=true;
+    static uint64_t packets=0;
+    if(++packets<=2 || packets%12000==0)
+        Log(@"map_drag_dispatch batched=%llu absolute_source=window_event axis_gain=unchanged",packets);
     return true;
 }
 static void DispatchDesktopApplicationEvent(id application,SEL selector,id event) {
     NSUInteger type=((NSUInteger (*)(id,SEL))objc_msgSend)(event,sel_registerName("type"));
     id target = MacPointerSend(event, "window");
     if (!GameOwnsMacEvent(target)) {
+        if (type==4) NativeBridge::SecondaryEvent(false,false);
         if (type==2 && desktopNativePressInContent) {
             desktopNativePressInContent=false;
             desktopNativeGestureSequence=false;
@@ -703,13 +737,16 @@ static void DispatchDesktopApplicationEvent(id application,SEL selector,id event
         originalApplicationSendEvent(application, selector, event);
         return;
     }
-    if ((type==1 || type==2) && TitleQuit::Handle(target,event,type==1)) return;
+    if ((type==10 || type==11) ? NativeAccountInput::Refresh() : NativeBridge::accountSheetActive.load()) {
+        originalApplicationSendEvent(application,selector,event);
+        return;
+    }
+    if ((type==1 || type==2) && !NativeBridge::DirectMapOpen() && TitleQuit::Handle(target,event,type==1)) return;
     if (type == 5 || type == 8 || type == 9 || type == 17) {
         if (!gameplayPointerStarted || type != 5) UpdateCursorImage();
     }
-    if(type==1 || type==2)
-        ObservePrimaryEvent(((id (*)(id,SEL))objc_msgSend)(event,sel_registerName("window")),event,type);
-    if ((type==10 || type==11) ? NativeAccountInput::Refresh() : NativeBridge::accountSheetActive.load()) {
+    ObserveDesktopButton(target,event,type);
+    if (NativeBridge::accountSheetActive.load()) {
         originalApplicationSendEvent(application,selector,event);
         return;
     }
@@ -753,7 +790,7 @@ static void InstallSystemMouseMotion(void) {
         if(send) originalApplicationSendEvent=(void (*)(id,SEL,id))method_setImplementation(send,(IMP)DispatchDesktopApplicationEvent);
         Log(@"drag_application_bridge installed=%d",originalApplicationSendEvent!=nullptr);
     }
-    if(originalWindowSendEvent || originalApplicationSendEvent) NativeBridge::EnablePrimaryEvents();
+    if(originalWindowSendEvent || originalApplicationSendEvent) NativeBridge::EnableButtonEvents();
     InstallGameKeyAlertGuard();
     NativeBridge::scrollContextReader=DesktopScrollContext;
     NativeBridge::scrollZoomReader=DesktopScrollZoomContext;
@@ -766,7 +803,7 @@ static void InstallSystemMouseMotion(void) {
     id (^handler)(id)=^id(id event) {
         NSUInteger type=((NSUInteger (*)(id,SEL))objc_msgSend)(event,sel_registerName("type"));
         if (NativeBridge::accountSheetActive.load()) return event;
-        if (!NativeGameWindow()) return event;
+        if (!GameOwnsMacEvent(MacPointerSend(event, "window"))) return event;
         if(type==22) {
             if(!originalApplicationSendEvent && !originalWindowSendEvent) ProcessDesktopScroll(event,DesktopScrollKey(event));
             return event;
@@ -978,16 +1015,14 @@ static void UpdateNativeOverlayState(void) {
     for(id web in webs)
         if(PrepareDesktopWebStyle(web,appearing)) Log(@"native_web_style scheduled text_selection=0 class=%@",NSStringFromClass([web class]));
     bool visible=webs.count>0,before=NativeBridge::nativeOverlayActive.exchange(visible);
-    if(visible!=before) {
-        desktopNativeGestureSequence=false;
-        desktopControllerHandoffPress=false;
-        NativeBridge::CancelDesktopPointer();
-    }
     DesktopWebWheel::Views(webs);
     if(!visible) NativeBridge::nativeNoticeEscapeActive=false;
     else if(appearing || !NativeBridge::nativeNoticeEscapeActive)
         NativeBridge::nativeNoticeEscapeActive=(bool)DesktopWebEscapeAction();
     if(visible!=before) {
+        desktopNativeGestureSequence=false;
+        desktopControllerHandoffPress=false;
+        NativeBridge::CancelDesktopPointer();
         Log(@"native_web_gold_cursor visible=%d",visible);
         Log(@"native_web_focus ui_state=%ld mac_active=%d capture_suspended=%d",(long)UIApplication.sharedApplication.applicationState,DesktopWebAppIsActive(),pointerCaptureSuspended);
         RefreshPointerStateNow();

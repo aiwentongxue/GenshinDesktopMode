@@ -163,7 +163,9 @@ static void Update(void *object,void *method){if(Bind(object))MouseFrame(object)
 static void Destroy(void *object,void *method){if(captured==object)Finish(object,false);originalDestroy(object,method);}
 static bool TryInstall(){
  if(installed)return true;if(!IsModernRuntime()||!NativeBridge::frames.load()||!DesktopControlPreference::bootstrapReady.load())return false;
- profile=IsGlobalModernRuntime()?&NativeTeamProfiles::Global:&NativeTeamProfiles::CN;
+ profile=GenshinSelectFeatureProfile(ActiveRuntimeLayout(),NativeTeamProfiles::CN,NativeTeamProfiles::Global,
+                              NativeTeamProfiles::CN73,NativeTeamProfiles::Global73);
+ if(!profile)return false;
  const NativeTeamProfiles::Entry *entries[]={&profile->update,&profile->destroy,&profile->position,&profile->pick,&profile->begin,&profile->end,&profile->cancel,&profile->teamInit,&profile->exchange};
  for(auto e:entries){const void *p=RuntimeImageRange(e->address,32,false);if(!p||memcmp(p,e->expected,32))return false;}
  findInstance=ControlDevice::Method(findClass("UnityEngine.CoreModule.dll","UnityEngine","Object"),"FindObjectFromInstanceID","Object",{"Int32"});
