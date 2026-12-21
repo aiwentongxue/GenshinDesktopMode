@@ -48,6 +48,7 @@ static void Log(NSString *format, ...) {
 #include "desktop_ui_geometry.h"
 #include "native_housing_editor.h"
 #include "native_material_selection.h"
+#include "native_find_fault.h"
 
 #define GDM_NATIVE_PRODUCT 1
 #define GDM_NATIVE_SETTINGS 1

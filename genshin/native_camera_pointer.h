@@ -136,6 +136,15 @@ static void *CurrentPointer() {
     void *module=owner?*(void **)(owner+GenshinOffsets().ownerModule):nullptr;
     return module?NativePC::MousePointer(module):nullptr;
 }
+// A failed raycast must never be interpreted as an unobstructed scene.
+static bool RaycastUI(Vector2 point, void *&hit) {
+    if (!easyInstance || !firstUI) return false;
+    void *easy = Call(easyInstance, nullptr);
+    if (!easy) return false;
+    void *args[] = {&point}, *exception = nullptr;
+    hit = invoke(firstUI, easy, args, &exception);
+    return !exception;
+}
 static Surface SurfaceAt(void *touch,Vector2 point) {
     void *blocked=Call(dialogsMethod,touch);
     if(!blocked || *(bool *)((char *)blocked+16))return Surface::blocked;
@@ -143,12 +152,9 @@ static Surface SurfaceAt(void *touch,Vector2 point) {
         auto pointer=CurrentPointer();
         return pointer && HasWidget(pointer) ? Surface::blocked : Surface::background;
     }
-    void *easy=Call(easyInstance,nullptr);
-    if(!easy)return Surface::blocked;
-    void *args[]={&point}, *exception=nullptr;
-    void *hit=invoke(firstUI,easy,args,&exception);
-    if(diagnosticsEnabled) Log(@"map_surface hit=%@ exception=%d",Name(hit),exception!=nullptr);
-    if(exception)return Surface::blocked;
+    void *hit=nullptr;
+    if(!RaycastUI(point,hit))return Surface::blocked;
+    if(diagnosticsEnabled) Log(@"map_surface hit=%@",Name(hit));
     if(!hit)return Surface::background;
     static void *icon=TeleportCursorBridge::TypeObject("Assembly-CSharp.dll","MoleMole","MonoMarkIconRenderer");
     static void *component=TeleportCursorBridge::OneTypeArgument(

@@ -4,6 +4,14 @@
 
 Genshin Desktop Mode is a keyboard, mouse, and controller compatibility plugin for the iOS version of Genshin Impact running through PlayCover on Apple Silicon Macs.
 
+## R46-iven.6
+
+修复「详寻殊异之理」挑战场景中鼠标左键无法选中差异点的问题。可以在左右任一画面点击，移动镜头后也能继续选择。帮助、暂停和退出按钮仍使用桌面鼠标操作。
+
+Fixes unresponsive left clicks in the split-screen spot-the-difference challenge. Click a difference in either view, including after moving the camera. Help, pause and exit retain their usual mouse controls.
+
+[下载本分支的 R46-iven.6 Basic 版](https://github.com/aiwentongxue/GenshinDesktopMode/releases/tag/R46-iven.6)
+
 ## R46-iven.5
 
 同步 Paimonia 0.3.3 内置键鼠插件的原神 7.3 适配，并保留 7.2 运行时配置。插件现在可识别国服与国际服 7.3.0 的桌面输入、控制器和系统菜单布局；同时包含地图空白处单击新建标记、拖动平滑与松手惯性的键鼠更新。

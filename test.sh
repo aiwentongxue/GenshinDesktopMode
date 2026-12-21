@@ -30,4 +30,7 @@ for source in "${test_sources[@]}"; do
     xcrun clang++ -std=c++17 -O2 "$source" -o "$test_dir/$name"
     "$test_dir/$name"
 done
-printf 'Passed %s tests.\n' "${#test_sources[@]}"
+xcrun clang++ -std=c++17 -O2 -fobjc-arc -Wall -Wextra -Werror -framework Foundation \
+    tests/find_fault_test.mm -o "$test_dir/find_fault_test"
+"$test_dir/find_fault_test"
+printf 'Passed %s tests.\n' "$((${#test_sources[@]} + 1))"

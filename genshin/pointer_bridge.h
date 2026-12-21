@@ -64,11 +64,21 @@ namespace NativeMaterialSelection {
     static bool BeginsSlide(const DesktopPrimaryButton::Point &point);
 }
 
-static bool ShouldForwardNativeGesture(const DesktopPrimaryButton::Point &point) {
-    return desktopNativePressInContent && NativeBridge::nativeDesktopMouseUI.load() &&
-        !pointerCaptureSuspended && !nativePointerCaptured && NativeBridge::IsForeground() &&
-        !NativeBridge::nativeOverlayActive.load() && !NativeBridge::controllerInputActive.load() &&
-        WantsVisibleCursor() && !NativeBridge::DirectMapOpen() && (NativeHousingEditor::ActivePage() || NativeMaterialSelection::BeginsSlide(point));
+namespace NativeFindFault {
+    static bool BeginsSceneTap(const DesktopPrimaryButton::Point &point);
+}
+
+enum class PrimaryRoute { desktop, sharedGesture, sceneTouch };
+
+static PrimaryRoute PrimaryRouteAt(const DesktopPrimaryButton::Point &point) {
+    if (!desktopNativePressInContent || !NativeBridge::nativeDesktopMouseUI.load() ||
+        pointerCaptureSuspended || nativePointerCaptured || !NativeBridge::IsForeground() ||
+        NativeBridge::nativeOverlayActive.load() || NativeBridge::controllerInputActive.load() ||
+        !WantsVisibleCursor() || NativeBridge::DirectMapOpen()) return PrimaryRoute::desktop;
+    if (NativeHousingEditor::ActivePage() || NativeMaterialSelection::BeginsSlide(point))
+        return PrimaryRoute::sharedGesture;
+    if (NativeBridge::handoffMouseBlocked.load() & 1u) return PrimaryRoute::desktop;
+    return NativeFindFault::BeginsSceneTap(point) ? PrimaryRoute::sceneTouch : PrimaryRoute::desktop;
 }
 static DesktopMouseEventSequence desktopButtonSequence;
 static DesktopMouseEventSequence desktopDragSequence;
@@ -621,10 +631,12 @@ static void ObserveDesktopButton(id window,id event,NSUInteger type) {
         NativeBridge::SecondaryEvent(down,eligible || (game && nativePointerCaptured && !(flags&(1ULL<<20))));
         return;
     }
+    PrimaryRoute route=PrimaryRoute::desktop;
     if(down) {
         desktopMapFrame.cancel();
         desktopNativePressInContent=eligible;
-        desktopNativeGestureSequence=ShouldForwardNativeGesture(point);
+        route=PrimaryRouteAt(point);
+        desktopNativeGestureSequence=route!=PrimaryRoute::desktop;
         if(eligible && point.valid && !desktopNativeGestureSequence && NativeBridge::DirectMapOpen()) {
             const auto local=MacPointerSend<CGPoint>(event,"locationInWindow");
             desktopMapFrameWindow=window;
@@ -638,7 +650,9 @@ static void ObserveDesktopButton(id window,id event,NSUInteger type) {
     // Both edges carry the location AppKit recorded for this event.
     if(point.valid && (down ? eligible : desktopNativePressInContent)) SyncFreeDesktopPointer(&location);
     if(!down && !game && desktopNativePressInContent) NativeBridge::CancelDesktopPointer();
-    NativeBridge::PrimaryEvent(down,eligible,point);
+    // The scene consumes the real Catalyst touch. Do not also queue a mouse
+    // press. Releases still clear any state held across a device handoff.
+    NativeBridge::PrimaryEvent(down,eligible && route!=PrimaryRoute::sceneTouch,point);
 }
 static void DispatchDesktopWindowEvent(id window,SEL selector,id event) {
     NSUInteger type=((NSUInteger (*)(id,SEL))objc_msgSend)(event,sel_registerName("type"));
@@ -681,7 +695,7 @@ static void DispatchDesktopWindowEvent(id window,SEL selector,id event) {
         // Absolute position/button state already drives the native Unity UI
         // and camera. Catalyst's mouseDragged translation spins a nested run
         // loop per packet. Keep window chrome/web views on their OS path.
-        // Housing and slide-selection views consume the original Catalyst gesture.
+        // Scene taps, housing and slide selection keep their original Catalyst gesture.
         if(type==6&&desktopNativePressInContent&&!desktopNativeGestureSequence&&NativeBridge::nativePointerGestures.load()&&
            NativeBridge::nativeDesktopMouseUI.load()) return;
     }
