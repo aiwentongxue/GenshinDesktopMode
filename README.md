@@ -4,6 +4,14 @@
 
 Genshin Desktop Mode is a keyboard, mouse, and controller compatibility plugin for the iOS version of Genshin Impact running through PlayCover on Apple Silicon Macs.
 
+## R46-iven.7
+
+展开角色列表后，点击列表右侧的空白处或角色模型可收起列表，回到当前角色的属性页。
+
+With the character list open, click the character model or an empty area to the right of the list to return to the selected character’s Attributes page.
+
+[下载最新 Basic 版](https://github.com/aiwentongxue/GenshinDesktopMode/releases/latest)
+
 ## R46-iven.6
 
 修复「详寻殊异之理」挑战场景中鼠标左键无法选中差异点的问题。可以在左右任一画面点击，移动镜头后也能继续选择。帮助、暂停和退出按钮仍使用桌面鼠标操作。

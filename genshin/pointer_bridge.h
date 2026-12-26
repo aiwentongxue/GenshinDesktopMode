@@ -64,6 +64,10 @@ namespace NativeMaterialSelection {
     static bool BeginsSlide(const DesktopPrimaryButton::Point &point);
 }
 
+namespace NativeCharacterList {
+    static bool BeginsDismissal(const DesktopPrimaryButton::Point &point);
+}
+
 namespace NativeFindFault {
     static bool BeginsSceneTap(const DesktopPrimaryButton::Point &point);
 }
@@ -78,7 +82,9 @@ static PrimaryRoute PrimaryRouteAt(const DesktopPrimaryButton::Point &point) {
     if (NativeHousingEditor::ActivePage() || NativeMaterialSelection::BeginsSlide(point))
         return PrimaryRoute::sharedGesture;
     if (NativeBridge::handoffMouseBlocked.load() & 1u) return PrimaryRoute::desktop;
-    return NativeFindFault::BeginsSceneTap(point) ? PrimaryRoute::sceneTouch : PrimaryRoute::desktop;
+    if (NativeCharacterList::BeginsDismissal(point) || NativeFindFault::BeginsSceneTap(point))
+        return PrimaryRoute::sceneTouch;
+    return PrimaryRoute::desktop;
 }
 static DesktopMouseEventSequence desktopButtonSequence;
 static DesktopMouseEventSequence desktopDragSequence;
