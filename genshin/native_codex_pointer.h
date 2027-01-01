@@ -1,6 +1,5 @@
 #pragma once
-#include "codex_click_profiles.h"
-#include "codex_drag_profiles.h"
+#include "codex_profiles.h"
 #include "codex_pointer_state.h"
 #include "character_mouse_units.h"
 namespace NativeCodexPointer {
@@ -44,9 +43,10 @@ static void *VisiblePage(){
     }
     return nullptr;
 }
-static void *TypedBody(void *scene,uintptr_t address,const uint8_t *expected,
+static void *TypedBody(void *scene,const GenshinRuntimePattern &entry,
                         std::initializer_list<const char *> parameters){
-    const void *body=RuntimeImageRange(address,96,false);if(!body||memcmp(body,expected,96))return nullptr;
+    const void *body=CodexProfiles::Body(entry,RuntimeImageRange);
+    if(!body)return nullptr;
     auto next=EngineFunction<void *(*)(void *,void **)>(0x10e9bb5f8);
     auto count=EngineFunction<unsigned (*)(void *)>(0x10e9bb700);
     auto param=EngineFunction<void *(*)(void *,unsigned)>(0x10e9bb704);
@@ -64,16 +64,20 @@ static void *TypedBody(void *scene,uintptr_t address,const uint8_t *expected,
     return nullptr;
 }
 static bool Bind(void *scene){
-    if(click)return true;if(!IsModernRuntime()||!scene||strcmp(className(*(void **)scene),"MonoSceneUISetup"))return false;
-    bool global=IsGlobalModernRuntime();
-    clickMethod=TypedBody(scene,global?CodexClickGlobalAddress:CodexClickCNAddress,
-        global?CodexClickGlobalExpected:CodexClickCNExpected,{"Vector2"});
-    if(!clickMethod)return false;
+    if(!scene||strcmp(className(*(void **)scene),"MonoSceneUISetup"))return false;
+    if(click)return true;
+    const auto *profile=CodexProfiles::Select(ActiveRuntimeLayout());
+    if(!profile)return false;
+    clickMethod=TypedBody(scene,profile->click,{"Vector2"});
+    if(!clickMethod){
+        static bool reported=false;
+        if(!reported)Log(@"codex_mouse bound=0 refused_signature=1 profile=%s",RuntimeProfileName());
+        reported=true;
+        return false;
+    }
     click=(decltype(click))ManagedMethodCode(clickMethod);
-    dragMethod=TypedBody(scene,global?CodexDragGlobalAddress:CodexDragCNAddress,
-        global?CodexDragGlobalExpected:CodexDragCNExpected,{"Boolean","Vector2","Single"});
-    deltaMethod=TypedBody(scene,global?CodexDeltaGlobalAddress:CodexDeltaCNAddress,
-        global?CodexDeltaGlobalExpected:CodexDeltaCNExpected,{"Single"});
+    dragMethod=TypedBody(scene,profile->drag,{"Boolean","Vector2","Single"});
+    deltaMethod=TypedBody(scene,profile->delta,{"Single"});
     if(dragMethod&&deltaMethod){
         setDragging=(decltype(setDragging))ManagedMethodCode(dragMethod);
         rotateCodex=(decltype(rotateCodex))ManagedMethodCode(deltaMethod);
@@ -128,7 +132,8 @@ static void Frame(void *scene){
     bool available=targetScene&&active&&inside&&capturedPage&&pageActive(capturedPage,activeMethod)&&
         w==renderWidth&&h==renderHeight&&fabs(bounds.size.width-logicalWidth)<.01&&
         fabs(bounds.size.height-logicalHeight)<.01&&Identity(scene)==sceneIdentity;
-    if(!held&&available&&!gesture.nativeDragging&&!Surface())available=false;
+    if(!held&&available&&!gesture.nativeDragging&&
+       (!NativeBridge::menuClickRelease.load()||!Surface()))available=false;
     float x=CharacterMouseUnits::fromPixels(p.x,logicalWidth,renderWidth,1);
     float y=CharacterMouseUnits::fromPixels(p.y,logicalHeight,renderHeight,1);
     auto step=gesture.sample(held,available,mayBegin,focus,x,y,dragThresholdPoints);
@@ -140,7 +145,7 @@ static void Frame(void *scene){
     if(step.end&&setDragging)End(scene);
     if(step.click){
         click(scene,p,clickMethod);
-        Log(@"codex_mouse native_click=1 position=(%.1f,%.1f) virtual_touch=0",p.x,p.y);
+        Log(@"codex_mouse native_click=1 virtual_touch=0");
     }
     if(!gesture.pointer.motion.armed)targetScene=capturedPage=nullptr;
 }

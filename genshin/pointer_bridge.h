@@ -591,7 +591,12 @@ static id ProcessDesktopMouseMotion(id event) {
         }
         }
         if(map) NativeBridge::MapMotion(mapX,mapY,delta.x,-delta.y,MacPointerSend<double>(event,"timestamp"));
-        else if(!NativeBridge::nativeOverlayActive) NativeBridge::Move(delta.x,-delta.y);
+        else if(!NativeBridge::nativeOverlayActive) {
+            const bool menuDrag=type==6 && desktopNativePressInContent &&
+                !desktopNativeGestureSequence && !nativePointerCaptured;
+            const CGPoint local=menuDrag?MacPointerSend<CGPoint>(event,"locationInWindow"):CGPointZero;
+            NativeBridge::Move(delta.x,-delta.y,menuDrag?&local:nullptr);
+        }
         // SDK web windows still resolve their own pointer and viewport.
         if(NativeBridge::nativeOverlayActive) SyncFreeDesktopPointer();
         else SyncFreeDesktopPointer(&location);
@@ -657,7 +662,13 @@ static void ObserveDesktopButton(id window,id event,NSUInteger type) {
     if(!down && !game && desktopNativePressInContent) NativeBridge::CancelDesktopPointer();
     // The scene consumes the real Catalyst touch. Do not also queue a mouse
     // press. Releases still clear any state held across a device handoff.
-    NativeBridge::PrimaryEvent(down,eligible && route!=PrimaryRoute::sceneTouch,point);
+    DesktopPrimaryButton::MenuPoint menu{};
+    if(point.valid && desktopNativePressInContent && !desktopNativeGestureSequence &&
+       NativeBridge::nativeDesktopMouseUI.load() && !NativeBridge::controllerInputActive.load()) {
+        const auto local=MacPointerSend<CGPoint>(event,"locationInWindow");
+        menu={local.x,local.y,MacPointerSend<double>(event,"timestamp")};
+    }
+    NativeBridge::PrimaryEvent(down,eligible && route!=PrimaryRoute::sceneTouch,point,menu);
 }
 static void DispatchDesktopWindowEvent(id window,SEL selector,id event) {
     NSUInteger type=((NSUInteger (*)(id,SEL))objc_msgSend)(event,sel_registerName("type"));

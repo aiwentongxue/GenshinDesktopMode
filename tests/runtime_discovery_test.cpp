@@ -1,4 +1,5 @@
 #include "runtime_image_fixture.h"
+#include "../genshin/codex_profiles.h"
 #include "../genshin/runtime_discovery_image.h"
 #include <array>
 #include <iostream>
@@ -46,6 +47,14 @@ struct Fixture {
 static void Check(const char *path,GenshinRuntimeLayout layout) {
     Fixture f(path);auto baseline=f.select();
     assert(baseline.layout==layout && baseline.dynamic && baseline.layoutMatches==1);
+    // A working input loop alone does not prove that the archive can be
+    // clicked or dragged. Check the optional scene entries against this image.
+    const auto *archive=CodexProfiles::Select(baseline.layout);
+    assert(archive);
+    auto code=[&](uintptr_t a,size_t n,bool w){return f.image.read(a,n,w);};
+    for(const auto *entry:{&archive->click,&archive->drag,&archive->delta})
+        assert(CodexProfiles::Body(*entry,code));
+    std::cout<<"profile "<<(int)layout<<": archive click, drag and carousel delta matched\n";
     uintptr_t originalLayout=ResolveGenshinAddress(layout,LayoutLogical);
     uintptr_t originalGetter=ResolveGenshinAddress(layout,InputGetterLogical);
     assert(Resolve(baseline,LayoutLogical)==originalLayout && Resolve(baseline,InputGetterLogical)==originalGetter);

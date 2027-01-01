@@ -52,6 +52,7 @@ static KeyboardState keyboard;
 static auto &heldKeys=keyboard.held;
 static std::array<bool,7> mouseButtons;
 static DesktopPrimaryButton primaryButton,secondaryButton;
+static std::atomic<bool> menuClickRelease{false};
 static DesktopMapMotion mapMotion;
 static DesktopMapClock mapClock;
 static std::atomic<double> mapFrameTime{0};
@@ -109,7 +110,7 @@ static void SuppressNoticeEscape(void) {
     std::lock_guard<std::mutex> guard(mutex);keyboard.blockUntilRelease(27);
 }
 static void CancelMouseLocked(void) {
-    primaryButton.cancel();
+    primaryButton.cancel();menuClickRelease=false;
     mapMotion.reset();
     mapClock.reset();
     mapFrameTime=0;
@@ -156,8 +157,11 @@ static void Deactivate(void) {
     keyboard.focus(false);
     CancelMouseLocked();deltaX=deltaY=0;scroll.cancel();
 }
-static void Move(float x,float y) {
-    std::lock_guard<std::mutex> guard(mutex);if(keyboard.active){deltaX+=x;deltaY+=y;}
+static void Move(float x,float y,const CGPoint *menuPoint=nullptr) {
+    std::lock_guard<std::mutex> guard(mutex);
+    if(!keyboard.active)return;
+    deltaX+=x;deltaY+=y;
+    if(menuPoint)primaryButton.menuMotion(menuPoint->x,menuPoint->y);
 }
 // Keep both representations of a map packet in the same input frame.
 static void MapMotion(float x,float y,float dx,float dy,double timestamp) {
@@ -216,7 +220,8 @@ static void EnableButtonEvents(void) {
     std::lock_guard<std::mutex> guard(mutex);
     if(!buttonEventsEnabled) {CancelMouseLocked();buttonEventsEnabled=true;}
 }
-static void PrimaryEvent(bool down,bool eligible,DesktopPrimaryButton::Point point) {
+static void PrimaryEvent(bool down,bool eligible,DesktopPrimaryButton::Point point,
+                         DesktopPrimaryButton::MenuPoint menu) {
     std::lock_guard<std::mutex> guard(mutex);
     if(!down) handoffMouseBlocked.fetch_and(~1u);
     if(!buttonEventsEnabled || controllerInputActive || nativeOverlayActive || !keyboard.active ||
@@ -225,7 +230,8 @@ static void PrimaryEvent(bool down,bool eligible,DesktopPrimaryButton::Point poi
     // exposed its previous tap in the physical button mask.
     const auto [w,h]=screenMetrics.read();
     mapMotion.reset();
-    primaryButton.event(down,eligible,point,DirectMapOpen(),w,h);
+    if(primaryButton.primaryEvent(down,eligible,point,DirectMapOpen(),w,h,menu))
+        Log(@"menu_mouse filtered_short_press_after_drag=1");
 }
 // The system-wide button mask can change without a right click in this
 // window. Only an event delivered here may start a sprint. Keep a separate
@@ -303,8 +309,10 @@ static void Update(char *manager) {
         px=normalizedX;py=normalizedY;positioned=hasPointerPosition;
         const bool wasPrimaryPressed=mouseButtons[0];
         bool released=false,moved=false;
+        menuClickRelease=false;
         if(buttonEventsEnabled && !mouseReleasePending && mouseOwned && foreground && !nativeOverlayActive) {
-            auto frame=primaryButton.frame((rawMouse&1u)!=0);
+            auto frame=primaryButton.frame((rawMouse&1u)!=0,CACurrentMediaTime());
+            menuClickRelease=!frame.down && frame.explicitEdge && !frame.map && !frame.moved;
             mouseButtons[0]=frame.down;
             mouseButtons[1]=secondaryButton.frame((rawMouse&2u)!=0).down;
             released=frame.map && !frame.down && frame.explicitEdge;
