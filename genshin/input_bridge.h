@@ -15,6 +15,7 @@
 // AppKit changes capture on the main thread. Unity may run Update on a worker.
 static std::atomic<bool> nativePointerCaptured{false};
 
+namespace NativePC { static void CancelMenuDragClick(); }
 namespace NativeBridge {
 static std::atomic<bool> nativeDesktopMouseUI{false};
 static std::atomic<bool> controllerInputActive{false};
@@ -266,7 +267,7 @@ static void ReconcilePrimaryRelease(char *manager, bool wasPressed) {
         DesktopPrimaryRelease::reconcile(wasPressed,held[word],down[word],up[word]);
 }
 static void Update(char *manager) {
-    bool mouseOwned;
+    bool mouseOwned,menuDragRelease=false;
     auto setter=EngineFunction<void (*)(void *,int,bool)>(0x10eec31b8);
     bool foreground=IsForeground() && !accountSheetActive.load();
     uint32_t wheelContext=foreground && !nativeOverlayActive?
@@ -309,10 +310,11 @@ static void Update(char *manager) {
         px=normalizedX;py=normalizedY;positioned=hasPointerPosition;
         const bool wasPrimaryPressed=mouseButtons[0];
         bool released=false,moved=false;
-        menuClickRelease=false;
+        menuClickRelease=!buttonEventsEnabled; // Retain the physical-only fallback.
         if(buttonEventsEnabled && !mouseReleasePending && mouseOwned && foreground && !nativeOverlayActive) {
             auto frame=primaryButton.frame((rawMouse&1u)!=0,CACurrentMediaTime());
             menuClickRelease=!frame.down && frame.explicitEdge && !frame.map && !frame.moved;
+            menuDragRelease=wasPrimaryPressed && !frame.down && !frame.map && frame.moved;
             mouseButtons[0]=frame.down;
             mouseButtons[1]=secondaryButton.frame((rawMouse&2u)!=0).down;
             released=frame.map && !frame.down && frame.explicitEdge;
@@ -368,6 +370,10 @@ static void Update(char *manager) {
         }
     };
     publishPointerPosition();
+    // Clear click eligibility for this drag only. Never invoke UI code
+    // while holding the input mutex or on a worker thread.
+    if(menuDragRelease && foreground && mouseOwned && NSThread.isMainThread &&
+       pointerRevision==mapFocusRevision.load())NativePC::CancelMenuDragClick();
     originalUpdate(manager);
     if(IsModernRuntime()) {
         unsigned engine=0,held=0;unsigned mask=1;

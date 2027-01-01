@@ -94,6 +94,20 @@ static bool SetBool(void *object,const char *setter,bool value) {
 }
 static bool ownsMouseOverrides;
 static uint64_t inputHandoffRevision;
+static void CancelMenuDragClick() {
+    if(!ownsMouseOverrides || !IsModernRuntime() || !NativeBridge::nativeDesktopMouseUI ||
+       nativePointerCaptured || NativeBridge::controllerInputActive || NativeBridge::nativeOverlayActive ||
+       !WantsVisibleCursor() || NativeBridge::DirectMapOpen())return;
+    char *owner=InputOwner();
+    void *module=owner?*(void **)(owner+GenshinOffsets().ownerModule):nullptr;
+    if(!module || module!=configuredModule)return;
+    void *pointer=MousePointer(module);
+    // A list item may remain eligible even after its parent starts
+    // scrolling. Preserve the native release and end-drag callbacks.
+    if(pointer && Property(pointer,"get_pointerDrag") && Bool(pointer,"get_eligibleForClick") &&
+       SetBool(pointer,"set_eligibleForClick",false))
+        Log(@"menu_mouse cancelled_drag_click=1");
+}
 static void ReleaseMouseOverrides(bool restoreVirtual) {
     if(!ownsMouseOverrides) return;
     ownsMouseOverrides=false;

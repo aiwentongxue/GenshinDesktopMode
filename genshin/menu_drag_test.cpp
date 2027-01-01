@@ -45,15 +45,44 @@ int main() {
         assert(clicks.button.frame().down);
         auto up=clicks.button.frame();assert(!up.down && !up.moved && up.explicitEdge);
     }
+    // A repeat can still move with the pointer. Crossing the drag
+    // threshold alone cannot prove that the new down is intentional.
+    Menu moving;moving.drag();
+    moving.edge(true,2.02);
+    moving.button.menuMotion(111,50);
+    assert(!moving.button.frame(true,2.024).down);
+    assert(moving.edge(false,2.028,111));
+    assert(!moving.button.frame().explicitEdge);
+    // More than one short pair can follow a drag release.
+    moving.edge(true,2.044);
+    assert(moving.edge(false,2.060));
+    assert(!moving.button.frame().explicitEdge);
+
+    // The system mask can release before AppKit delivers the up.
+    for(bool late:{false,true}) {
+        Menu early;
+        early.edge(true,1);assert(early.button.frame(true,1.01).down);
+        early.button.menuMotion(140,50);
+        assert(early.button.frame(false,1.02).down);
+        auto end=early.button.frame(false,1.03);
+        assert(!end.down && end.moved && !end.explicitEdge);
+        if(late)early.edge(false,1.04,140);
+        early.edge(true,1.07,140);
+        assert(early.edge(false,1.082,140));
+        assert(!early.button.frame().down);
+    }
+
+    // A second deliberate drag keeps its original press position.
     Menu next;next.drag();
     next.edge(true,2.02);
     next.button.menuMotion(111,50);
-    assert(next.button.frame(true,2.024).down);
-    next.edge(false,2.028,111);
-    assert(next.button.frame(false,2.028).moved);
+    auto second=next.button.frame(true,2.068);
+    assert(second.down && second.position.x==.1f);
+    next.edge(false,2.09,154);
+    assert(next.button.frame(false,2.09).moved);
     Menu hold;hold.drag();
     hold.edge(true,2.02);
-    assert(hold.button.frame(true,2.06).down);
+    assert(hold.button.frame(true,2.07).down);
     hold.edge(false,2.18);
     assert(hold.button.frame().explicitEdge);
     Menu queued;queued.drag();

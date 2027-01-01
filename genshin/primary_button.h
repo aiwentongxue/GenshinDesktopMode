@@ -1,7 +1,6 @@
 #pragma once
 #include <array>
 #include <cstddef>
-#include <cmath>
 
 // AppKit can deliver both halves of a trackpad tap between two Unity updates.
 // Present each transition for one input frame, preserving its event position.
@@ -59,17 +58,15 @@ public:
         ++count;
     }
 
-    // Some mice send an extra down/up a few milliseconds after releasing
-    // a drag. Hold only a possible repeat, before either edge reaches Unity.
-    // An ordinary press, a new drag, and the original release never wait.
+    // A brief second press can arrive while the pointer is still moving
+    // after a menu drag. Only defer close follow-ups. Motion alone does
+    // not disambiguate a repeat from the start of a second drag.
     void menuMotion(double x,double y) {
         if(!menuStart.time || menuMoved)return;
         const double dx=x-menuStart.x,dy=y-menuStart.y;
-        if(dx*dx+dy*dy>=25) {
-            menuMoved=true;
-            deliverDeferred();
-        }
+        menuMoved=dx*dx+dy*dy>=menuThreshold*menuThreshold;
     }
+    // True if a short repeat was consumed without posting either edge.
     bool primaryEvent(bool down,bool eligible,Point point,bool map,int w,int h,MenuPoint sample) {
         if(down) {
             if(received || deferred || !eligible)return false;
@@ -86,17 +83,13 @@ public:
         } else if(menuStart.time) {
             if(sample.time>0)menuMotion(sample.x,sample.y);
             const double age=sample.time-menuStart.time;
-            menuStart={};
             if(deferred && (sample.time<=0 || (age>=0 && age<=repeatDuration))) {
-                deferred=false;
+                deferred=menuMoved=false;
+                menuStart={};
                 return true;
             }
             deliverDeferred();
-            if(received && menuMoved && sample.time>0) {
-                capture.moved=true; // Includes an excursion returning between frames.
-                lastDragEnd=sample.time;
-            }
-            menuMoved=false;
+            finishMenu(sample.time);
         }
         event(down,eligible,point,map,w,h);
         return false;
@@ -105,7 +98,7 @@ public:
     Frame frame(bool physicalDown=false,double now=0) {
         if(deferred && now-menuStart.time>repeatDuration) {
             if(physicalDown)deliverDeferred();
-            else {deferred=false;menuStart={};}
+            else {deferred=menuMoved=false;menuStart={};}
         }
         // Only a real AppKit down can begin a press. A snapshot can end a
         // missing release, including a short tap never visible to the poller.
@@ -113,6 +106,9 @@ public:
             sawPhysicalHold=true;
             missingUpFrames=0;
         } else if(received && delivered && ++missingUpFrames >= (sawPhysicalHold ? 2u : (capture.map ? 16u : 4u))) {
+            // A delayed, or entirely missing, mouse-up must still close
+            // a drag and protect its release, never manufacture a click.
+            finishMenu(now);
             event(false,true,{});
         }
         if (neutral) { neutral=false; return {}; }
@@ -128,11 +124,19 @@ public:
     }
 
 private:
-    static constexpr double repeatGap=.080,repeatDuration=.032;
+    static constexpr double menuThreshold=5;
+    static constexpr double repeatGap=.100,repeatDuration=.040;
     MenuPoint menuStart{};
     Point deferredPoint{};
     double lastDragEnd=0;
     bool deferred=false,menuMoved=false;
+    void finishMenu(double time) {
+        if(menuStart.time && menuMoved && received) {
+            capture.moved=true;
+            lastDragEnd=time;
+        }
+        menuStart={};menuMoved=false;
+    }
     void deliverDeferred() {
         if(!deferred)return;
         deferred=false;lastDragEnd=0;
