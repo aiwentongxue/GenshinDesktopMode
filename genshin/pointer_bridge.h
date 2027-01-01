@@ -39,7 +39,6 @@ static void RefreshPointerStateNow(void);
 #include "native_account_input.h"
 static void UpdateNativeOverlayState(void);
 static bool WantsVisibleCursor(void);
-static bool nativePointerCaptured;
 static bool pointerCaptureSuspended;
 static std::atomic<bool> gameplayPointerStarted{false};
 static CGPoint capturedPointer;
@@ -502,7 +501,7 @@ static void SetDesktopTabHeld(bool held) {
         tabCursorRequested=held;RefreshPointerStateNow();
         CGRect bounds={};bool located=GameContentBounds(bounds);
         Log(@"cursor_tab held=%d visible=%d capture=%d native_arrow=%d normalized=(%.3f,%.3f)",
-            held,WantsVisibleCursor(),nativePointerCaptured,ownedNativeCursor && ownedNativeCursor != transparentNativeCursor,
+            held,WantsVisibleCursor(),nativePointerCaptured.load(),ownedNativeCursor && ownedNativeCursor != transparentNativeCursor,
             located?(capturedPointer.x-bounds.origin.x)/bounds.size.width:0,
             located?(capturedPointer.y-bounds.origin.y)/bounds.size.height:0);
     };
@@ -599,7 +598,7 @@ static id ProcessDesktopMouseMotion(id event) {
         static uint64_t events=0;
         if(++events<=4 || events%1200==0)
             Log(@"system_mouse_motion events=%llu delta=(%.3f,%.3f) capture=%d visible=%d",events,
-                delta.x,delta.y,nativePointerCaptured,WantsVisibleCursor());
+                delta.x,delta.y,nativePointerCaptured.load(),WantsVisibleCursor());
     }
     return event;
 }

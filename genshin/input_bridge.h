@@ -5,11 +5,15 @@
 #include <array>
 #include "keyboard_state.h"
 #include "primary_button.h"
+#include "primary_release.h"
 #include "map_motion.h"
 #include "hardware_state.h"
 #include "scroll_state.h"
 #include "screen_metrics.h"
 #include "wheel_zoom_policy.h"
+
+// AppKit changes capture on the main thread. Unity may run Update on a worker.
+static std::atomic<bool> nativePointerCaptured{false};
 
 namespace NativeBridge {
 static std::atomic<bool> nativeDesktopMouseUI{false};
@@ -243,6 +247,18 @@ static void SetControllerOwnership(bool controller) {
         NSClassFromString(@"NSEvent"),sel_registerName("pressedMouseButtons"));
     CancelMouseLocked();deltaX=deltaY=0;scroll.cancel();
 }
+// Use the same three input buffers as NativeInputSelfTest. Their layout is
+// part of the verified SetKeyState signature. Never touch unowned buttons.
+static void ReconcilePrimaryRelease(char *manager, bool wasPressed) {
+    constexpr unsigned word=DesktopPrimaryRelease::word;
+    if (manager!=nativeInputManager || *(uint64_t *)(manager+0x78)<=word ||
+        *(uint64_t *)(manager+0x98)<=word || *(uint64_t *)(manager+0xb8)<=word) return;
+    auto held=*(const uint32_t **)(manager+0x68);
+    auto down=*(uint32_t **)(manager+0x88);
+    auto up=*(uint32_t **)(manager+0xa8);
+    if (held && down && up)
+        DesktopPrimaryRelease::reconcile(wasPressed,held[word],down[word],up[word]);
+}
 static void Update(char *manager) {
     bool mouseOwned;
     auto setter=EngineFunction<void (*)(void *,int,bool)>(0x10eec31b8);
@@ -285,6 +301,7 @@ static void Update(char *manager) {
         mosScroll=scroll.usingMos();
         sx=(float)wheel.x;sy=(float)wheel.y;
         px=normalizedX;py=normalizedY;positioned=hasPointerPosition;
+        const bool wasPrimaryPressed=mouseButtons[0];
         bool released=false,moved=false;
         if(buttonEventsEnabled && !mouseReleasePending && mouseOwned && foreground && !nativeOverlayActive) {
             auto frame=primaryButton.frame((rawMouse&1u)!=0);
@@ -317,6 +334,9 @@ static void Update(char *manager) {
         // guarantees a neutral native update even if the new owner is a pad.
         if(mouseOwned || mouseReleasePending) {
             for(unsigned b=0;b<buttons.size();++b) setter(manager,323+b,buttons[b]);
+            if (buttons[1] && !buttons[0] && buttonEventsEnabled && nativeDesktopMouseUI &&
+                nativePointerCaptured.load())
+                ReconcilePrimaryRelease(manager,wasPrimaryPressed);
             *(float *)(manager+0xc0)=x;*(float *)(manager+0xc4)=y;
             *(float *)(manager+0xc8)=sx;*(float *)(manager+0xcc)=sy;
         }

@@ -4,13 +4,21 @@
 
 Genshin Desktop Mode is a keyboard, mouse, and controller compatibility plugin for the iOS version of Genshin Impact running through PlayCover on Apple Silicon Macs.
 
+## R46-iven.8
+
+修复影域射击中松开左键后仍会连射的问题。按住右键瞄准时，轻点左键只发射一发。长按左键可以连射，松开左键后立即停火并保持瞄准。
+
+Fixed an issue that caused the Traveler to keep firing after you released the left mouse button while aiming. Hold the right mouse button to aim. Tap the left button for one shot, or hold it for continuous fire. Release the left button to stop firing while staying on target.
+
+[下载最新 Basic 版](https://github.com/aiwentongxue/GenshinDesktopMode/releases/latest)
+
 ## R46-iven.7
 
 展开角色列表后，点击列表右侧的空白处或角色模型可收起列表，回到当前角色的属性页。
 
 With the character list open, click the character model or an empty area to the right of the list to return to the selected character’s Attributes page.
 
-[下载最新 Basic 版](https://github.com/aiwentongxue/GenshinDesktopMode/releases/latest)
+[下载本分支的 R46-iven.7 Basic 版](https://github.com/aiwentongxue/GenshinDesktopMode/releases/tag/R46-iven.7)
 
 ## R46-iven.6
 
