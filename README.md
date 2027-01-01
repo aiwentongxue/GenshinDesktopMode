@@ -4,13 +4,21 @@
 
 Genshin Desktop Mode is a keyboard, mouse, and controller compatibility plugin for the iOS version of Genshin Impact running through PlayCover on Apple Silicon Macs.
 
+## R46-iven.10
+
+修复《原神》7.3 剧情战场中点击目标地点后角色不移动的问题。单击底部头像切换角色，按住左键拖动地图，松开后单击可通行的地面或目标地点即可前往。
+
+Fixed an issue that prevented characters from moving to a clicked destination on the Genshin Impact 7.3 story battle map. Click a portrait to switch characters. Hold the left mouse button to pan the map, then release and click open ground or the objective to move there.
+
+[下载最新 Basic 版](https://github.com/aiwentongxue/GenshinDesktopMode/releases/latest)
+
 ## R46-iven.9
 
 修复《原神》7.3 图鉴首页无法正常拖动或点击分类的问题。按住鼠标左键左右拖动，松手后图鉴自动停靠，单击分类即可进入。修复拖动成就列表、角色头像列表或图鉴时，松开左键会误选指针下方条目的问题。
 
 Restored dragging and category selection on the Archive home screen in Genshin Impact 7.3. Hold the left mouse button and drag horizontally. Release to let the carousel snap into place, then click a category to open it. Fixed accidental selections when releasing the mouse after dragging through Achievements, the character portrait list, or the Archive.
 
-[下载最新 Basic 版](https://github.com/aiwentongxue/GenshinDesktopMode/releases/latest)
+[下载本分支的 R46-iven.9 Basic 版](https://github.com/aiwentongxue/GenshinDesktopMode/releases/tag/R46-iven.9)
 
 ## R46-iven.8
 

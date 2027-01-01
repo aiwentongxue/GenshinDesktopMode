@@ -67,6 +67,10 @@ namespace NativeCharacterList {
     static bool BeginsDismissal(const DesktopPrimaryButton::Point &point);
 }
 
+namespace NativeStoryBattle {
+    static bool BeginsGesture(const DesktopPrimaryButton::Point &point);
+}
+
 namespace NativeFindFault {
     static bool BeginsSceneTap(const DesktopPrimaryButton::Point &point);
 }
@@ -81,7 +85,8 @@ static PrimaryRoute PrimaryRouteAt(const DesktopPrimaryButton::Point &point) {
     if (NativeHousingEditor::ActivePage() || NativeMaterialSelection::BeginsSlide(point))
         return PrimaryRoute::sharedGesture;
     if (NativeBridge::handoffMouseBlocked.load() & 1u) return PrimaryRoute::desktop;
-    if (NativeCharacterList::BeginsDismissal(point) || NativeFindFault::BeginsSceneTap(point))
+    if (NativeCharacterList::BeginsDismissal(point) || NativeFindFault::BeginsSceneTap(point) ||
+        NativeStoryBattle::BeginsGesture(point))
         return PrimaryRoute::sceneTouch;
     return PrimaryRoute::desktop;
 }
